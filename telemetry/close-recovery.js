@@ -97,7 +97,7 @@ async function beginCloseIntent(db, input) {
 
   return withTransaction(db, async tx => {
     const existing = await tx.query(
-      "SELECT intent_id, status FROM ai_core_close_intents WHERE intent_id = ?",
+      "SELECT intent_id, trade_id, status FROM ai_core_close_intents WHERE intent_id = ?",
       [intentId],
     );
     if (existing.rows ? existing.rows.length : existing.length) {
