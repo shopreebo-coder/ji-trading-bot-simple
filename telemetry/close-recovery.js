@@ -27,7 +27,7 @@ async function withTransaction(db, work) {
     try {
       await client.query("BEGIN");
       const result = await work({
-        run: async (sql, values = []) => client.query(sql.replace(/\?/g, () => `$${values.shiftIndex = (values.shiftIndex || 0) + 1}`), values),
+        run: async (sql, values = []) => { let i = 0; return client.query(sql.replace(/\?/g, () => `${++i}`), values); },
         query: (sql, values = []) => client.query(sql, values),
       });
       await client.query("COMMIT");
@@ -60,6 +60,14 @@ async function withTransaction(db, work) {
 
 async function migrateCloseRecovery(db) {
   await db.exec(`
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts TEXT NOT NULL,
+      bot_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      symbol TEXT,
+      data TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS ai_core_close_intents (
       intent_id TEXT PRIMARY KEY,
       trade_id TEXT NOT NULL,
