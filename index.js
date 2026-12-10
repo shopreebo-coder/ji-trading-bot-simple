@@ -977,17 +977,20 @@ async function getOpenTrades() {
   try {
     const res = await axios.get(
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/openTrades`,
-      { headers },
+      { headers, timeout: 10000 },
     );
-    return res.data.trades || [];
+    const trades = res?.data?.trades;
+    if (!Array.isArray(trades)) throw new Error("invalid_open_trades_response");
+    return trades;
   } catch (err) {
     console.log("Open trades error", err.message);
-    return [];
+    return null; // null means unknown; never treat an API failure as an empty account
   }
 }
 
 async function hasOpenTrade(symbol) {
   const trades = await getOpenTrades();
+  if (!Array.isArray(trades)) return null;
   return trades.some((trade) => trade.instrument === symbol);
 }
 
@@ -1053,7 +1056,7 @@ async function placeTrade(symbol, side, units, slPips, tpPips) {
     tradeLocks[symbol] = true;
 
     const existingTrade = await hasOpenTrade(symbol);
-    if (existingTrade) {
+    if (existingTrade !== false) { // true = existing position; null = broker state unknown
       console.log(`EXISTING TRADE -> ${symbol}`);
       tradeLocks[symbol] = false;
       return false;
@@ -1114,6 +1117,10 @@ async function closeTrade(trade, reason, metadata) {
 
 async function manageTrades() {
   const trades = await getOpenTrades();
+  if (!Array.isArray(trades)) {
+    console.error("[TRADE_MANAGEMENT] open positions unavailable; management cycle skipped");
+    return false;
+  }
 
   for (const trade of trades) {
     try {
@@ -1746,6 +1753,11 @@ async function strategy(symbol) {
     };
 
     const openTrades = await getOpenTrades();
+    if (!Array.isArray(openTrades)) {
+      console.log(`ENTRY BLOCK -> ${symbol} reason=open_positions_unavailable`);
+      logEvent({ type: "entry_safety_block", signalId, symbol, reason: "open_positions_unavailable" });
+      return;
+    }
     for (const trade of openTrades) {
       if (CORRELATED[symbol]?.includes(trade.instrument)) {
         console.log(`CORRELATION BLOCK -> ${symbol}`);
@@ -2753,6 +2765,11 @@ async function runBot() {
       }
 
       const openTrades = await getOpenTrades();
+      if (!Array.isArray(openTrades)) {
+        console.error("[ENTRY_GATE] open positions unavailable; new entries paused");
+        await sleep(10000);
+        continue;
+      }
       if (openTrades.length >= MAX_OPEN_TRADES) {
         await manageTrades();
         await checkBlockedOutcomes();        // TELEMETRY ONLY
