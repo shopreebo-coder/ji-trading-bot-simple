@@ -998,15 +998,18 @@ async function getSpread(symbol) {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
       { headers, params: { instruments: symbol } },
     );
-    const ask        = parseFloat(res.data.prices[0].asks[0].price);
-    const bid        = parseFloat(res.data.prices[0].bids[0].price);
-    lastMidPrice[symbol] = (ask + bid) / 2;            // TELEMETRY side effect
+    const ask = Number(res.data?.prices?.[0]?.asks?.[0]?.price);
+    const bid = Number(res.data?.prices?.[0]?.bids?.[0]?.price);
+    if (!Number.isFinite(ask) || !Number.isFinite(bid) || bid <= 0 || ask < bid) {
+      throw new Error("invalid_or_missing_pricing_quote");
+    }
+    lastMidPrice[symbol] = (ask + bid) / 2; // TELEMETRY side effect
     const spreadPips = (ask - bid) / pipMultiplier(symbol);
-    recordSpread(symbol, spreadPips);                   // TELEMETRY side effect
+    recordSpread(symbol, spreadPips); // TELEMETRY side effect
     return spreadPips;
   } catch (err) {
     console.log(`Spread error ${symbol}`, err.message);
-    return 0;
+    return null; // fail closed: unknown spread must never become zero spread
   }
 }
 
@@ -1016,10 +1019,12 @@ async function getBalance() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
       { headers },
     );
-    return parseFloat(res.data.account.balance);
+    const balance = Number(res.data?.account?.balance);
+    if (!Number.isFinite(balance) || balance <= 0) throw new Error("invalid_account_balance");
+    return balance;
   } catch (err) {
     console.log("Balance error", err.message);
-    return 100;
+    return null; // unknown balance is not a usable risk baseline
   }
 }
 
@@ -1029,13 +1034,16 @@ async function getAccountInfo() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
       { headers },
     );
-    return {
-      balance:    parseFloat(res.data.account.balance),
-      marginUsed: parseFloat(res.data.account.marginUsed),
-    };
+    const balance = Number(res.data?.account?.balance);
+    const marginUsed = Number(res.data?.account?.marginUsed);
+    if (!Number.isFinite(balance) || balance <= 0 ||
+        !Number.isFinite(marginUsed) || marginUsed < 0) {
+      throw new Error("invalid_account_risk_snapshot");
+    }
+    return { balance, marginUsed };
   } catch (err) {
     console.log("Account info error", err.message);
-    return { balance: 100, marginUsed: 0 };
+    return null; // fail closed: no synthetic balance or margin values
   }
 }
 
@@ -1776,7 +1784,12 @@ async function strategy(symbol) {
     preFilterCounters.evaluations++;                                          // TELEMETRY ONLY
 
     // ── REAL SPREAD FILTER ────────────────────────────────────────────────
-    const spread       = await getSpread(symbol);
+    const spread = await getSpread(symbol);
+    if (!Number.isFinite(spread) || spread <= 0) {
+      console.log(`ENTRY BLOCK -> ${symbol} reason=spread_unavailable_or_invalid`);
+      logEvent({ type: "entry_safety_block", signalId, symbol, reason: "spread_unavailable_or_invalid" });
+      return;
+    }
     const spreadPctile = getSpreadPercentile(symbol, spread);
 
     console.log(`${symbol} SPREAD -> ${spread.toFixed(2)} pips`);
@@ -2117,8 +2130,14 @@ async function strategy(symbol) {
     const stopLossPips   = Math.max(Math.floor((atr / pipMultiplier(symbol)) * 1.5), 8);
     const takeProfitPips = Math.floor(stopLossPips * 1.2);
 
-    const account       = await getAccountInfo();
-    const balance       = account.balance;
+    const account = await getAccountInfo();
+    if (!account || !Number.isFinite(account.balance) || account.balance <= 0 ||
+        !Number.isFinite(account.marginUsed) || account.marginUsed < 0) {
+      console.log(`ENTRY BLOCK -> ${symbol} reason=account_risk_snapshot_unavailable`);
+      logEvent({ type: "entry_safety_block", signalId, symbol, reason: "account_risk_snapshot_unavailable" });
+      return;
+    }
+    const balance = account.balance;
     const marginPercent = (account.marginUsed / account.balance) * 100;
 
     console.log(`MARGIN -> ${marginPercent.toFixed(1)}%`);
