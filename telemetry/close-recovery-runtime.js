@@ -43,10 +43,11 @@ function createCloseRecoveryRuntime({
     const id = String(tradeId || "").trim();
     if (!id) throw new Error("close_runtime_missing_trade_id");
 
-    // Fail closed while any earlier close has an unresolved broker outcome.
+    // A pending close blocks duplicate requests for that same trade only.
+    // Entry creation is gated separately; protective management of other trades continues.
     const pending = await listPendingCloseIntents(db);
-    if (pending.length) {
-      return { ok: false, status: "BLOCKED", reason: "UNRESOLVED_CLOSE_INTENTS", pendingCount: pending.length };
+    if (pending.some(item => String(item.trade_id) === id)) {
+      return { ok: false, status: "BLOCKED", reason: "TRADE_CLOSE_UNRESOLVED", pendingCount: pending.length };
     }
 
     // Cursor acquisition is read-only. If it fails, no close request is sent.
@@ -66,6 +67,7 @@ function createCloseRecoveryRuntime({
         intentId,
         tradeId: id,
         transactionCursor: String(cursor),
+        metadata,
       });
     } catch (error) {
       return { ok: false, status: "BLOCKED", reason: "CLOSE_INTENT_NOT_PERSISTED", error: error.message };
@@ -122,7 +124,7 @@ function createCloseRecoveryRuntime({
       transactionId: String(confirmation.transactionId),
       event,
     });
-    if (onCommitted) await onCommitted({ tradeId: id, intentId, confirmation, committed });
+    if (onCommitted) await onCommitted({ tradeId: id, intentId, confirmation, committed, metadata, event });
     return { ok: true, status: "COMMITTED", intentId, confirmation, committed };
   }
 
