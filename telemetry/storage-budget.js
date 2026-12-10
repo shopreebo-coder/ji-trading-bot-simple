@@ -8,6 +8,7 @@ const WARNING_RATIO = 0.80;
 const CRITICAL_RATIO = 0.90;
 
 function finiteBytes(value) {
+  if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
 }
