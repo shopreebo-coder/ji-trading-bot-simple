@@ -1,3 +1,4 @@
+// OANDA environment resolver contract tests; no broker credentials or network access required.
 "use strict";
 
 const test = require("node:test");
