@@ -202,8 +202,11 @@ class ShadowLabManager {
             if (await this._recordOutcome(data, row)) result.outcomes++;
           }
         } catch (err) {
-          // Never let one bad row stall the cursor or throw into the caller.
+          // Do not move the durable cursor past a failed projection. All
+          // projectors use deterministic dedupe keys, so retrying this row
+          // after restart is safe even if a prior write partially succeeded.
           this._error(`[SHADOWLAB-RESEARCH] reconcile row ${row.id} (${row.type}): ${err.message}`);
+          break;
         }
         this._lastId = row.id;
         result.scanned++;
