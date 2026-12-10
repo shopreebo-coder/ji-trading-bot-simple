@@ -88,6 +88,15 @@ async function backupDatabase() {
     return { ok: true, path: "(PostgreSQL — backups managed by Railway)" };
   }
   try {
+    const budget = await storageBudget.getUsage();
+    if (!budget.allowNonCriticalWrites) {
+      return {
+        ok: false,
+        blocked: true,
+        reason: `storage_budget_${budget.status.toLowerCase()}`,
+        storage: budget,
+      };
+    }
     const ts  = new Date().toISOString().replace(/[:.]/g, "-");
     const dst = path.join(DATA_DIR, `events_backup_${ts}.db`);
     fs.copyFileSync(DB_PATH, dst);
