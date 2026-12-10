@@ -64,3 +64,5 @@ test("Practice preflight rejects unavailable account or position data", async ()
   });
   await assert.rejects(run(), { message: "invalid_open_trades_response" });
 });
+
+// CI coverage includes the Practice-only read-only account checks.
