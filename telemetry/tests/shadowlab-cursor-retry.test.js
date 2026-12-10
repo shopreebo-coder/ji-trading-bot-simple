@@ -16,7 +16,7 @@ test("Shadow LAB retries a failed projection without advancing its durable curso
   };
   const db = {
     async get(sql) {
-      if (sql.includes("shadowlab_research_cursor")) {
+      if (sql.includes("SELECT data FROM events WHERE type = ?")) {
         return persistedCursor
           ? { data: JSON.stringify({ lastId: persistedCursor }) }
           : null;
