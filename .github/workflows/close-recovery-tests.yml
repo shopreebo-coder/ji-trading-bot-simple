@@ -15,6 +15,8 @@ on:
       - "telemetry/oanda-safety.js"
       - "telemetry/oanda-environment.js"
       - "telemetry/oanda-live-preflight.js"
+      - "telemetry/storage-budget.js"
+      - "telemetry/tests/storage-budget.test.js"
       - "telemetry/tests/oanda-live-preflight.test.js"
       - "telemetry/tests/oanda-environment.test.js"
       - "telemetry/tests/oanda-practice-safety.test.js"
@@ -36,6 +38,8 @@ on:
       - "telemetry/oanda-safety.js"
       - "telemetry/oanda-environment.js"
       - "telemetry/oanda-live-preflight.js"
+      - "telemetry/storage-budget.js"
+      - "telemetry/tests/storage-budget.test.js"
       - "telemetry/tests/oanda-live-preflight.test.js"
       - "telemetry/tests/oanda-environment.test.js"
       - "telemetry/tests/oanda-practice-safety.test.js"
@@ -57,4 +61,4 @@ jobs:
       - name: Check bot syntax
         run: node --check index.js
       - name: Run close recovery and integration tests
-        run: node --test telemetry/tests/oanda-live-preflight.test.js telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js telemetry/tests/oanda-practice-safety.test.js telemetry/tests/oanda-environment.test.js telemetry/tests/oanda-live-preflight.test.js telemetry/tests/managed-close-integration.test.js
+        run: node --test telemetry/tests/storage-budget.test.js telemetry/tests/oanda-live-preflight.test.js telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js telemetry/tests/oanda-practice-safety.test.js telemetry/tests/oanda-environment.test.js telemetry/tests/oanda-live-preflight.test.js telemetry/tests/managed-close-integration.test.js
