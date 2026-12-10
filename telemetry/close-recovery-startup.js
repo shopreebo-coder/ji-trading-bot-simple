@@ -17,6 +17,7 @@ async function recoverPendingCloseIntents({
   db,
   fetchTransactionsSince,
   buildRecoveredEvent,
+  onCommitted,
   onUnresolved,
 }) {
   if (typeof fetchTransactionsSince !== "function") {
@@ -108,6 +109,18 @@ async function recoverPendingCloseIntents({
         transactionId: String(fill.id),
         event,
       });
+      if (!committed.duplicate && onCommitted) {
+        await onCommitted({
+          intentId: intent.intent_id,
+          tradeId,
+          transactionId: String(fill.id),
+          metadata: (() => {
+            try { return intent.metadata_json ? JSON.parse(intent.metadata_json) : {}; }
+            catch (_) { throw new Error("persisted_close_metadata_invalid"); }
+          })(),
+          committed,
+        });
+      }
       results.push({
         intentId: intent.intent_id,
         tradeId,
