@@ -103,7 +103,7 @@ class KnowledgeManager {
    * @param {{info?:Function, error?:Function}} [opts.logger]
    */
   constructor(opts = {}) {
-    const { db, repository, provenance, pollIntervalMs, domainPrefix, logger } = opts;
+    const { db, repository, provenance, pollIntervalMs, domainPrefix, logger, canWrite = null } = opts;
     if (!db && !repository) throw new Error("KnowledgeManager requires a db adapter or a repository");
     this.db = db;
     this.repo = repository || new KnowledgeRepository({ db });
@@ -118,6 +118,8 @@ class KnowledgeManager {
     this._running = false;
     this._building = false; // single-writer guard
     this._lastResult = null;
+    this.canWrite = typeof canWrite === "function" ? canWrite : null;
+    this._lastStoragePause = null;
   }
 
   // ── Orchestration ──────────────────────────────────────────────────────────
@@ -129,6 +131,15 @@ class KnowledgeManager {
    */
   async snapshotAll() {
     if (this._building) return { skipped: true, reason: "already-building" };
+    if (this.canWrite) {
+      let permission = false;
+      try { permission = await this.canWrite(); } catch (_) { permission = false; }
+      if (!permission) {
+        this._lastStoragePause = new Date().toISOString();
+        return { skipped: true, reason: "storage_budget_blocked" };
+      }
+      this._lastStoragePause = null;
+    }
     this._building = true;
     const startedAt = Date.now();
     const results = [];
@@ -197,6 +208,7 @@ class KnowledgeManager {
     return {
       ...stats,
       lastBuild: this._lastResult,
+      storagePausedAt: this._lastStoragePause,
       systemVersion: SYSTEM_VERSION,
       provenance: {
         runId: this.provenance.runId,
