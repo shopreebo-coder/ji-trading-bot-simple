@@ -147,6 +147,9 @@ async function initializeCloseRecovery() {
     db: telemetryDb,
     fetchTransactionsSince,
     buildRecoveredEvent: async ({ metadata }) => metadata.closeEvent,
+    onCommitted: async ({ metadata, committed }) => {
+      if (!committed.duplicate) await applyCommittedCloseTelemetry(metadata);
+    },
     onUnresolved: async (item) => console.error("[CLOSE_RECOVERY] startup unresolved", item),
   });
   if (!result.ok) console.error(`[CLOSE_RECOVERY] ${result.unresolved} unresolved close(s); entries remain blocked`);
