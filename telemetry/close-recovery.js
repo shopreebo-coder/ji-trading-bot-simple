@@ -27,7 +27,7 @@ async function withTransaction(db, work) {
     try {
       await client.query("BEGIN");
       const result = await work({
-        run: async (sql, values = []) => { let i = 0; return client.query(sql.replace(/\?/g, () => `${++i}`), values); },
+        run: async (sql, values = []) => { let i = 0; return client.query(sql.replace(/\?/g, () => `$${++i}`), values); },
         query: (sql, values = []) => client.query(sql, values),
       });
       await client.query("COMMIT");
