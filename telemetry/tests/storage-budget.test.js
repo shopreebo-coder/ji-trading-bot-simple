@@ -56,7 +56,7 @@ test("SQLite reports files and filesystem usage when statfs is available", async
 
 test("warning threshold pauses optional writes at 80 percent", async () => {
   const db = {
-    get: async () => ({ database_bytes: String(DEFAULT_LIMIT_BYTES * 0.8) }),
+    get: async () => ({ database_bytes: String(Math.ceil(DEFAULT_LIMIT_BYTES * 0.8)) }),
     all: async () => [],
   };
   const result = await createStorageBudgetMonitor({ db, usePg: true }).getUsage();
