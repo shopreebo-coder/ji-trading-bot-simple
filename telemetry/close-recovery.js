@@ -75,6 +75,7 @@ async function migrateCloseRecovery(db) {
       status TEXT NOT NULL,
       broker_transaction_id TEXT,
       error TEXT,
+      metadata_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -94,6 +95,17 @@ async function migrateCloseRecovery(db) {
       committed_at TEXT NOT NULL
     );
   `);
+  // Additive migration for databases created before close snapshots were persisted.
+  if (db?._pool?.query) {
+    await db._pool.query("ALTER TABLE ai_core_close_intents ADD COLUMN IF NOT EXISTS metadata_json TEXT");
+  } else if (db?._raw) {
+    const columns = db._raw.prepare("PRAGMA table_info(ai_core_close_intents)").all();
+    if (!columns.some(column => column.name === "metadata_json")) {
+      db._raw.exec("ALTER TABLE ai_core_close_intents ADD COLUMN metadata_json TEXT");
+    }
+  } else {
+    throw new Error("close_recovery_schema_adapter_unavailable");
+  }
   return { ok: true };
 }
 
@@ -119,8 +131,8 @@ async function beginCloseIntent(db, input) {
       [tradeId, intentId, now],
     );
     await tx.run(
-      "INSERT INTO ai_core_close_intents (intent_id, trade_id, transaction_cursor, status, created_at, updated_at) VALUES (?, ?, ?, 'SUBMITTING', ?, ?)",
-      [intentId, tradeId, cursor, now, now],
+      "INSERT INTO ai_core_close_intents (intent_id, trade_id, transaction_cursor, status, metadata_json, created_at, updated_at) VALUES (?, ?, ?, 'SUBMITTING', ?, ?, ?)",
+      [intentId, tradeId, cursor, JSON.stringify(input?.metadata ?? {}), now, now],
     );
     return { ok: true, duplicate: false, status: "SUBMITTING" };
   });
@@ -208,7 +220,7 @@ async function commitTradeClose(db, input) {
 
 async function listPendingCloseIntents(db) {
   return db.all(
-    "SELECT intent_id, trade_id, transaction_cursor, status, broker_transaction_id, created_at, updated_at FROM ai_core_close_intents WHERE status IN ('SUBMITTING', 'UNKNOWN', 'CONFIRMED') ORDER BY created_at ASC",
+    "SELECT intent_id, trade_id, transaction_cursor, status, broker_transaction_id, metadata_json, created_at, updated_at FROM ai_core_close_intents WHERE status IN ('SUBMITTING', 'UNKNOWN', 'CONFIRMED') ORDER BY created_at ASC",
   );
 }
 
