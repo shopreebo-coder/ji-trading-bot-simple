@@ -70,5 +70,5 @@ test("missing database measurement is UNKNOWN, not zero", async () => {
   const result = await createStorageBudgetMonitor({ db, usePg: true }).getUsage();
   assert.equal(result.status, "UNKNOWN");
   assert.equal(result.usedBytes, null);
-  assert.equal(result.allowNonCriticalWrites, true);
+  assert.equal(result.allowNonCriticalWrites, false);
 });
