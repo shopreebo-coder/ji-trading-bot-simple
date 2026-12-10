@@ -35,7 +35,7 @@ test("PostgreSQL reports database size without pretending it is Railway volume u
 
 test("SQLite reports files and filesystem usage when statfs is available", async () => {
   const monitor = createStorageBudgetMonitor({
-    db: {},
+    db: { get: async () => null },
     usePg: false,
     dbPath: "/data/events.db",
     dataDir: "/data",
@@ -46,7 +46,7 @@ test("SQLite reports files and filesystem usage when statfs is available", async
   const result = await monitor.getUsage();
   assert.equal(result.backend, "sqlite");
   assert.equal(result.measurementScope, "filesystem_containing_data_dir");
-  assert.equal(result.databaseBytes, 220);
+  assert.equal(result.databaseBytes, 320);
   assert.equal(result.volumeUsedBytes, 2000);
   assert.equal(result.volumeTotalBytes, 5000);
   assert.equal(result.usedBytes, 2000);
