@@ -7,6 +7,8 @@ on:
     paths:
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
+      - "telemetry/close-recovery-startup.js"
+      - "telemetry/tests/close-recovery-startup.test.js"
       - "telemetry/oanda-close-confirmation.js"
       - "telemetry/tests/oanda-close-confirmation.test.js"
       - "telemetry/tests/close-recovery*.test.js"
@@ -31,4 +33,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run close recovery tests
-        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/oanda-close-confirmation.test.js
+        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js
