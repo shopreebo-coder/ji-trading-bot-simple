@@ -4,6 +4,11 @@ const crypto = require("crypto"); // signalId generation — TELEMETRY ONLY
 const { CooperativeManager, canCollectLiveBaseline } = require("./telemetry/managers/CooperativeManager");
 const { SelectedAdvisor } = require("./telemetry/managers/SelectedAdvisor");
 const { ExitEngineX } = require("./telemetry/exit-engine-x");
+const { createCloseRecoveryRuntime } = require("./telemetry/close-recovery-runtime");
+const { recoverPendingCloseIntents } = require("./telemetry/close-recovery-startup");
+const { listPendingCloseIntents } = require("./telemetry/close-recovery");
+const { createOandaTransactionReader } = require("./telemetry/oanda-transaction-reader");
+const { extractFullTradeCloseConfirmation } = require("./telemetry/oanda-close-confirmation");
 const { classifyDMetaReaction } = require("./telemetry/managers/DMetaAdvisoryContract");
 const cooperativeManager = new CooperativeManager();
 
@@ -78,6 +83,76 @@ const headers = {
   Authorization: `Bearer ${API_KEY}`,
   "Content-Type": "application/json",
 };
+async function applyCommittedCloseTelemetry(metadata = {}) {
+  const metrics = metadata.metrics || {};
+  if (metrics.win) stats.wins++;
+  else stats.losses++;
+  stats.totalTrades++;
+  stats.totalPeakPips += Number(metrics.mfe || 0);
+  stats.totalDurationMin += Number(metrics.duration || 0);
+  qualityCounters.total++;
+  if (metrics.reachedPlusTwo) qualityCounters.reachedPlusTwo++;
+  if (metrics.instantAdverse) qualityCounters.instantAdverse++;
+  const gate = metrics.entryGate;
+  if (gate === "HARD" || gate === "RELAXED") {
+    const gs = gatePerformanceCounters[gate];
+    gs.total++;
+    if (metrics.outcome === "WIN") gs.wins++;
+    if (metrics.outcome === "LOSS") gs.losses++;
+    gs.totalPips += Number(metrics.pips || 0);
+    gs.totalMFE += Number(metrics.mfe || 0);
+    gs.totalMAE += Number(metrics.mae || 0);
+  }
+  if (metadata.forensicsEvent) await logEvent(metadata.forensicsEvent);
+  if (metadata.dMetaEvent) await logEvent(metadata.dMetaEvent);
+  if (metadata.timeExitEvent) await logEvent(metadata.timeExitEvent);
+  await recordClosedTrade({
+    win: Number(metrics.pips || 0) > 1,
+    pips: Number(metrics.pips || 0),
+    mfe: Number(metrics.mfe || 0),
+    mae: Number(metrics.mae || 0),
+    duration: Number(metrics.duration || 0),
+  });
+  const x = metadata.exitEngineEvent;
+  if (x) {
+    void exitEngineX.onTradeClose(x).catch(err =>
+      console.log(`[EXIT ENGINE X] Close evaluation skipped: ${err.message}`)
+    );
+  }
+}
+
+const fetchTransactionsSince = createOandaTransactionReader({ axios, baseUrl: BASE_URL, accountId: ACCOUNT_ID, headers });
+const closeRecoveryRuntime = createCloseRecoveryRuntime({
+  db: telemetryDb,
+  getTransactionCursor: async () => {
+    const response = await axios.get(`${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`, { headers, timeout: 10000 });
+    const cursor = response?.data?.account?.lastTransactionID;
+    if (cursor == null || !/^\\d+$/.test(String(cursor))) throw new Error("oanda_transaction_cursor_unavailable");
+    return String(cursor);
+  },
+  submitClose: async (tradeId) => (await axios.put(
+    `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${tradeId}/close`, {}, { headers, timeout: 15000 }
+  )).data,
+  verifyCloseFill: async ({ tradeId, brokerResult }) => extractFullTradeCloseConfirmation(brokerResult, tradeId),
+  buildCloseEvent: async ({ metadata }) => metadata.closeEvent,
+  onCommitted: async ({ metadata, committed }) => {
+    if (!committed.duplicate) await applyCommittedCloseTelemetry(metadata);
+  },
+  onUnresolved: async (item) => console.error("[CLOSE_RECOVERY] unresolved", item),
+});
+
+async function initializeCloseRecovery() {
+  await closeRecoveryRuntime.initialize();
+  const result = await recoverPendingCloseIntents({
+    db: telemetryDb,
+    fetchTransactionsSince,
+    buildRecoveredEvent: async ({ metadata }) => metadata.closeEvent,
+    onUnresolved: async (item) => console.error("[CLOSE_RECOVERY] startup unresolved", item),
+  });
+  if (!result.ok) console.error(`[CLOSE_RECOVERY] ${result.unresolved} unresolved close(s); entries remain blocked`);
+  return result;
+}
+
 
 const COOPERATIVE_URL = `http://127.0.0.1:${process.env.PORT || 3001}`;
 async function cooperativeEntry(signal) {
@@ -1026,15 +1101,12 @@ async function placeTrade(symbol, side, units, slPips, tpPips) {
   }
 }
 
-async function closeTrade(tradeId) {
+async function closeTrade(trade, reason, metadata) {
   try {
-    await axios.put(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${tradeId}/close`,
-      {},
-      { headers },
-    );
+    return await closeRecoveryRuntime.close({ tradeId: trade.id, reason, metadata });
   } catch (err) {
-    console.log("Close trade error", err.message);
+    console.error("[CLOSE_RECOVERY] orchestration failed", err.message);
+    return { ok: false, status: "BLOCKED", reason: "CLOSE_ORCHESTRATION_ERROR" };
   }
 }
 
@@ -1266,69 +1338,6 @@ async function manageTrades() {
           : null;
         const _outcome = pips < 0 ? "LOSS" : pips <= 1.0 ? "BREAKEVEN" : "WIN";
 
-        // ── TRADE QUALITY COUNTERS UPDATE — TELEMETRY ONLY ──────────────────
-        qualityCounters.total++;
-        if (tradePlusTwoPips[trade.id])    qualityCounters.reachedPlusTwo++;
-        if (tradeInstantAdverse[trade.id]) qualityCounters.instantAdverse++;
-
-        // ── HARD vs RELAXED PERFORMANCE — TELEMETRY ONLY ────────────────────
-        const entryGate = tradeEntryMeta[trade.id]?.entryGate || null;
-        if (entryGate === "HARD" || entryGate === "RELAXED") {
-          const gateStats = gatePerformanceCounters[entryGate];
-          gateStats.total++;
-          if (_outcome === "WIN")  gateStats.wins++;
-          if (_outcome === "LOSS") gateStats.losses++;
-          gateStats.totalPips += pips;
-          gateStats.totalMFE  += mfe;
-          gateStats.totalMAE  += mae;
-        }
-
-        // ── TRADE FORENSICS — TELEMETRY ONLY ────────────────────────────────
-        // Emits trade_forensics linking entry conditions with exit outcome.
-        // Enables statistical winner vs loser comparison in telemetry DB.
-        // Spread operator adds fullSnapshot fields (spread, ATR, EMA dist, etc.)
-        // recorded at entry time — different from current close-time values.
-        if (tradeEntrySnapshot[trade.id]) {
-          logEvent({
-            type:             "trade_forensics",
-            signalId:         tradeSignalId[trade.id] || null,
-            symbol,
-            side,
-            reason,
-            outcome:          _outcome,
-            pips:             parseFloat(pips.toFixed(2)),
-            mfe,
-            mae,
-            mfeMaeRatio:      Math.abs(mae) > 0 ? parseFloat((mfe / Math.abs(mae)).toFixed(2)) : null,
-            reachedPlusTwo:   tradePlusTwoPips[trade.id]    || false,
-            instantAdverse:   tradeInstantAdverse[trade.id] || false,
-            timeToProfit:     tradeTimeToProfit[trade.id]   ?? null,
-            timeToDd:         tradeTimeToDd[trade.id]       ?? null,
-            entryEff2min:     tradeEntry2MinBest[trade.id]  ?? null,
-            minutesOpen:      parseFloat(minutesOpen.toFixed(2)),
-            closeSession:     classifySession(new Date().getUTCHours()),
-            ...tradeEntrySnapshot[trade.id],  // entry-time: spread, ATR, EMA, session, fingerprint, etc.
-          });
-        }
-        const dMetaEntry = tradeEntryMeta[trade.id]?.dMetaEntry || null;
-        if (dMetaEntry) {
-          logEvent({
-            type: "d_meta_outcome",
-            signalId: tradeSignalId[trade.id] || null,
-            tradeId: trade.id,
-            symbol,
-            side,
-            dMetaSuggestion: dMetaEntry,
-            outcome: _outcome,
-            profitPips: parseFloat(pips.toFixed(2)),
-            mfe,
-            mae,
-            durationMinutes: parseFloat(minutesOpen.toFixed(2)),
-            advisoryOnly: true,
-            authoritativeLayer: "live_bot",
-          });
-        }
-
         return {
           type:                 "trade_close",
           signalId:             tradeSignalId[trade.id] || null,
@@ -1375,22 +1384,68 @@ async function manageTrades() {
         };
       }
 
-      function notifyExitEngineXClose(reason) {
-        void exitEngineX.onTradeClose({
-          tradeId: trade.id,
+
+      function buildCloseMetadata(reason) {
+        const closeEvent = buildClosePayload(reason);
+        const mfe = closeEvent.mfe;
+        const mae = closeEvent.mae;
+        const outcome = closeEvent.outcome;
+        const entryGate = tradeEntryMeta[trade.id]?.entryGate || null;
+        const forensicsEvent = tradeEntrySnapshot[trade.id] ? {
+          type: "trade_forensics",
           signalId: tradeSignalId[trade.id] || null,
-          symbol,
-          side,
-          actualExitPips: pips,
-          mfe: peak,
-          mae: tradeMAE[trade.id] ?? 0,
-          minutesOpen,
-          liveAction: _liveExitNatural,
-          reason,
-        }).catch((err) => {
-          console.log(`[EXIT ENGINE X] Close evaluation skipped: ${err.message}`);
-        });
+          symbol, side, reason, outcome,
+          pips: parseFloat(pips.toFixed(2)), mfe, mae,
+          mfeMaeRatio: Math.abs(mae) > 0 ? parseFloat((mfe / Math.abs(mae)).toFixed(2)) : null,
+          reachedPlusTwo: !!tradePlusTwoPips[trade.id],
+          instantAdverse: !!tradeInstantAdverse[trade.id],
+          timeToProfit: tradeTimeToProfit[trade.id] ?? null,
+          timeToDd: tradeTimeToDd[trade.id] ?? null,
+          entryEff2min: tradeEntry2MinBest[trade.id] ?? null,
+          minutesOpen: parseFloat(minutesOpen.toFixed(2)),
+          closeSession: classifySession(new Date().getUTCHours()),
+          ...tradeEntrySnapshot[trade.id],
+        } : null;
+        const dMetaEntry = tradeEntryMeta[trade.id]?.dMetaEntry || null;
+        const dMetaEvent = dMetaEntry ? {
+          type: "d_meta_outcome",
+          signalId: tradeSignalId[trade.id] || null,
+          tradeId: trade.id, symbol, side, dMetaSuggestion: dMetaEntry,
+          outcome, profitPips: parseFloat(pips.toFixed(2)), mfe, mae,
+          durationMinutes: parseFloat(minutesOpen.toFixed(2)),
+          advisoryOnly: true, authoritativeLayer: "live_bot",
+        } : null;
+        const timeExitEntry = tradeEntrySnapshot[trade.id] || {};
+        const timeExitMeta = tradeEntryMeta[trade.id] || {};
+        const timeExitEvent = reason === "TIME EXIT" ? {
+          type: "time_exit_telemetry",
+          signalId: tradeSignalId[trade.id] || null, tradeId: trade.id, symbol, side,
+          atrPips: timeExitEntry.atrPips ?? null,
+          trendBucket: timeExitEntry.trendBucket ?? null,
+          volatilityBucket: timeExitEntry.volatilityBucket ?? null,
+          entryGate: timeExitMeta.entryGate ?? null,
+          passCount: timeExitMeta.passCount ?? null,
+          mfe: parseFloat(peak.toFixed(2)),
+          mae: parseFloat((tradeMAE[trade.id] ?? 0).toFixed(2)),
+          session: timeExitEntry.session || classifySession(new Date().getUTCHours()),
+        } : null;
+        return {
+          closeEvent, forensicsEvent, dMetaEvent, timeExitEvent,
+          metrics: {
+            win: pips > 0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0,
+            duration: minutesOpen, outcome,
+            reachedPlusTwo: !!tradePlusTwoPips[trade.id],
+            instantAdverse: !!tradeInstantAdverse[trade.id], entryGate,
+          },
+          exitEngineEvent: {
+            tradeId: trade.id, signalId: tradeSignalId[trade.id] || null,
+            symbol, side, actualExitPips: pips, mfe: peak,
+            mae: tradeMAE[trade.id] ?? 0, minutesOpen,
+            liveAction: _liveExitNatural, reason,
+          },
+        };
       }
+
 
       function cleanupTradeState() {
         delete tradePeak[trade.id];
@@ -1422,17 +1477,8 @@ async function manageTrades() {
           `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
         );
 
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
+        const closeResult = await closeTrade(trade, reason, buildCloseMetadata(reason));
+        if (!closeResult.ok) continue;
         cleanupTradeState();
         cooldownMap[symbol] = Date.now();
         continue;
@@ -1445,17 +1491,8 @@ async function manageTrades() {
           `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
         );
 
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
+        const closeResult = await closeTrade(trade, reason, buildCloseMetadata(reason));
+        if (!closeResult.ok) continue;
         cleanupTradeState();
         cooldownMap[symbol] = Date.now();
         continue;
@@ -1607,15 +1644,8 @@ async function manageTrades() {
           console.log(
             `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nfloor=${floorProfit.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
           );
-          if (pips > 0) stats.wins++;
-          else          stats.losses++;
-          stats.totalTrades++;
-          stats.totalPeakPips    += peak;
-          stats.totalDurationMin += minutesOpen;
-          logEvent(buildClosePayload(reason));
-          recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-          notifyExitEngineXClose(reason);
-          await closeTrade(trade.id);
+          const closeResult = await closeTrade(trade, reason, buildCloseMetadata(reason));
+          if (!closeResult.ok) continue;
           cleanupTradeState();
           cooldownMap[symbol] = Date.now();
           continue;
@@ -1629,16 +1659,8 @@ async function manageTrades() {
           `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
         );
 
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: false, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
+        const closeResult = await closeTrade(trade, reason, buildCloseMetadata(reason));
+        if (!closeResult.ok) continue;
         cleanupTradeState();
         cooldownMap[symbol] = Date.now();
         continue;
@@ -1652,36 +1674,8 @@ async function manageTrades() {
           `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
         );
 
-        const timeExitEntry = tradeEntrySnapshot[trade.id] || {};
-        const timeExitMeta  = tradeEntryMeta[trade.id] || {};
-        logEvent({
-          type:             "time_exit_telemetry",
-          signalId:         tradeSignalId[trade.id] || null,
-          tradeId:          trade.id,
-          symbol,
-          side,
-          atrPips:          timeExitEntry.atrPips ?? null,
-          trendBucket:      timeExitEntry.trendBucket ?? null,
-          volatilityBucket: timeExitEntry.volatilityBucket ?? null,
-          entryGate:        timeExitMeta.entryGate ?? null,
-          passCount:        timeExitMeta.passCount ?? null,
-          mfe:              parseFloat(peak.toFixed(2)),
-          mae:              parseFloat((tradeMAE[trade.id] ?? 0).toFixed(2)),
-          session:          timeExitEntry.session || classifySession(new Date().getUTCHours()),
-        });
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-
+        const closeResult = await closeTrade(trade, reason, buildCloseMetadata(reason));
+        if (!closeResult.ok) continue;
         cleanupTradeState();
         cooldownMap[symbol] = Date.now();
       }
@@ -1695,6 +1689,11 @@ async function manageTrades() {
 
 async function strategy(symbol) {
   try {
+    const pendingCloses = await listPendingCloseIntents(telemetryDb);
+    if (pendingCloses.length) {
+      console.log(`[CLOSE_RECOVERY] entry blocked by ${pendingCloses.length} unresolved close(s)`);
+      return;
+    }
     // ── SIGNAL LIFECYCLE: generate signalId for this evaluation cycle ─────
     // All telemetry events from this strategy() call share this ID.
     // TELEMETRY ONLY — strategy logic never reads or branches on signalId.
@@ -2959,5 +2958,14 @@ function startBlockSummaryPrinter() {
   }, 5 * 60 * 1000); // every 5 minutes — TELEMETRY ONLY
 }
 
-startBlockSummaryPrinter();
-runBot();
+(async () => {
+  try {
+    if (!telemetryDb) throw new Error("close_recovery_database_unavailable");
+    await initializeCloseRecovery();
+    startBlockSummaryPrinter();
+    await runBot();
+  } catch (error) {
+    console.error("[STARTUP] Trading halted; close recovery is not safe:", error.message);
+    process.exitCode = 1;
+  }
+})();
