@@ -20,6 +20,8 @@ on:
     branches:
       - main
     paths:
+      - "index.js"
+      - "telemetry/tests/managed-close-integration.test.js"
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
       - "telemetry/close-recovery-startup.js"
