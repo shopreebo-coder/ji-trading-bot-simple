@@ -54,6 +54,17 @@ test("SQLite reports files and filesystem usage when statfs is available", async
   assert.equal(result.volumeMeasurementAvailable, true);
 });
 
+test("warning threshold pauses optional writes at 80 percent", async () => {
+  const db = {
+    get: async () => ({ database_bytes: String(DEFAULT_LIMIT_BYTES * 0.8) }),
+    all: async () => [],
+  };
+  const result = await createStorageBudgetMonitor({ db, usePg: true }).getUsage();
+  assert.equal(result.status, "WARNING");
+  assert.equal(result.allowNonCriticalWrites, false);
+  assert.equal(result.automaticDeletion, false);
+});
+
 test("critical storage state blocks non-critical writes but never deletes data", async () => {
   const db = {
     get: async () => ({ database_bytes: String(DEFAULT_LIMIT_BYTES * 0.95) }),
