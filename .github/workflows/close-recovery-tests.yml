@@ -12,6 +12,8 @@ on:
       - "telemetry/close-recovery-startup.js"
       - "telemetry/oanda-close-confirmation.js"
       - "telemetry/oanda-transaction-reader.js"
+      - "telemetry/oanda-safety.js"
+      - "telemetry/tests/oanda-practice-safety.test.js"
       - "telemetry/tests/close-recovery*.test.js"
       - "telemetry/tests/oanda-close-confirmation.test.js"
       - "telemetry/tests/oanda-transaction-reader.test.js"
@@ -45,4 +47,4 @@ jobs:
       - name: Check bot syntax
         run: node --check index.js
       - name: Run close recovery and integration tests
-        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js telemetry/tests/managed-close-integration.test.js
+        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js telemetry/tests/oanda-practice-safety.test.js telemetry/tests/managed-close-integration.test.js
