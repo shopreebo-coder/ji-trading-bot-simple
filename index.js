@@ -9,6 +9,7 @@ const { recoverPendingCloseIntents } = require("./telemetry/close-recovery-start
 const { listPendingCloseIntents } = require("./telemetry/close-recovery");
 const { createOandaTransactionReader } = require("./telemetry/oanda-transaction-reader");
 const { extractFullTradeCloseConfirmation } = require("./telemetry/oanda-close-confirmation");
+const { extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips } = require("./telemetry/oanda-safety");
 const { classifyDMetaReaction } = require("./telemetry/managers/DMetaAdvisoryContract");
 const cooperativeManager = new CooperativeManager();
 
@@ -998,13 +999,9 @@ async function getSpread(symbol) {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
       { headers, params: { instruments: symbol } },
     );
-    const ask = Number(res.data?.prices?.[0]?.asks?.[0]?.price);
-    const bid = Number(res.data?.prices?.[0]?.bids?.[0]?.price);
-    if (!Number.isFinite(ask) || !Number.isFinite(bid) || bid <= 0 || ask < bid) {
-      throw new Error("invalid_or_missing_pricing_quote");
-    }
-    lastMidPrice[symbol] = (ask + bid) / 2; // TELEMETRY side effect
-    const spreadPips = (ask - bid) / pipMultiplier(symbol);
+    const quote = extractSpreadPips(res.data, symbol);
+    lastMidPrice[symbol] = (quote.ask + quote.bid) / 2; // TELEMETRY side effect
+    const spreadPips = quote.spreadPips;
     recordSpread(symbol, spreadPips); // TELEMETRY side effect
     return spreadPips;
   } catch (err) {
@@ -1019,9 +1016,7 @@ async function getBalance() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
       { headers },
     );
-    const balance = Number(res.data?.account?.balance);
-    if (!Number.isFinite(balance) || balance <= 0) throw new Error("invalid_account_balance");
-    return balance;
+    return extractAccountBalance(res.data);
   } catch (err) {
     console.log("Balance error", err.message);
     return null; // unknown balance is not a usable risk baseline
@@ -1034,13 +1029,7 @@ async function getAccountInfo() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
       { headers },
     );
-    const balance = Number(res.data?.account?.balance);
-    const marginUsed = Number(res.data?.account?.marginUsed);
-    if (!Number.isFinite(balance) || balance <= 0 ||
-        !Number.isFinite(marginUsed) || marginUsed < 0) {
-      throw new Error("invalid_account_risk_snapshot");
-    }
-    return { balance, marginUsed };
+    return extractAccountRiskSnapshot(res.data);
   } catch (err) {
     console.log("Account info error", err.message);
     return null; // fail closed: no synthetic balance or margin values
