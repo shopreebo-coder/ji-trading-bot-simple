@@ -43,6 +43,12 @@ function createCloseRecoveryRuntime({
     const id = String(tradeId || "").trim();
     if (!id) throw new Error("close_runtime_missing_trade_id");
 
+    // Fail closed while any earlier close has an unresolved broker outcome.
+    const pending = await listPendingCloseIntents(db);
+    if (pending.length) {
+      return { ok: false, status: "BLOCKED", reason: "UNRESOLVED_CLOSE_INTENTS", pendingCount: pending.length };
+    }
+
     // Cursor acquisition is read-only. If it fails, no close request is sent.
     let cursor;
     try {
