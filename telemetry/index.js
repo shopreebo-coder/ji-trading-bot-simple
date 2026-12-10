@@ -116,7 +116,9 @@ async function getDbStats() {
     );
     const oldest = (await db.get("SELECT ts FROM events ORDER BY id ASC  LIMIT 1"))?.ts ?? null;
     const newest = (await db.get("SELECT ts FROM events ORDER BY id DESC LIMIT 1"))?.ts ?? null;
-    const storage = await storageBudget.getUsage();
+    let storage = null;
+    try { storage = await storageBudget.getUsage(); }
+    catch (storageError) { console.error("[STORAGE_BUDGET] measurement unavailable:", storageError.message); }
     return { total, types, oldest, newest, path: DB_PATH, storage };
   } catch (err) {
     return { total: 0, types: [], path: DB_PATH, storage: null, error: err.message };
