@@ -97,6 +97,10 @@ async function recoverPendingCloseIntents({
         intent,
         tradeId,
         transaction: fill,
+        metadata: (() => {
+          try { return intent.metadata_json ? JSON.parse(intent.metadata_json) : {}; }
+          catch (_) { throw new Error("persisted_close_metadata_invalid"); }
+        })(),
       });
       const committed = await commitTradeClose(db, {
         intentId: intent.intent_id,
