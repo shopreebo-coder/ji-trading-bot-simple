@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
+  extractOpenTrades,
   extractAccountRiskSnapshot,
   extractAccountBalance,
   extractSpreadPips,
@@ -64,4 +65,22 @@ test("bot blocks entry when spread or account risk snapshot is unavailable", () 
   assert.match(source, /account_risk_snapshot_unavailable/);
   assert.doesNotMatch(source, /return 100;/);
   assert.doesNotMatch(source, /return 0;\s*\}/);
+});
+
+test("open positions distinguish a valid empty account from unavailable broker state", () => {
+  assert.deepEqual(extractOpenTrades({ trades: [] }), []);
+  assert.deepEqual(extractOpenTrades({ trades: [{ id: "123", instrument: "EUR_USD" }] }), [
+    { id: "123", instrument: "EUR_USD" },
+  ]);
+  for (const data of [null, {}, { trades: null }, { trades: {} }]) {
+    assert.throws(() => extractOpenTrades(data));
+  }
+});
+
+test("bot blocks entries and duplicate checks when open positions cannot be read", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../../index.js"), "utf8");
+  assert.match(source, /return null; \/\/ null means unknown/);
+  assert.match(source, /existingTrade !== false/);
+  assert.match(source, /open_positions_unavailable/);
+  assert.match(source, /if \(!Array\.isArray\(trades\)\)/);
 });
