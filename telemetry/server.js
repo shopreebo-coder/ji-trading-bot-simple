@@ -3312,6 +3312,7 @@ app.get("/api/shadow/status", async (req, res) => {
       totalEvents:      dbSt.total,
       oldest:           dbSt.oldest,
       newest:           dbSt.newest,
+      storageBudget:     dbSt.storage,
       persistenceNote:  DATA_DIR_EXPLICIT
         ? "✓ DATA_DIR explicitly set — data persists across Railway redeploys"
         : "⚠ DATA_DIR not set — data is EPHEMERAL on Railway. Add Volume at /data and set DATA_DIR=/data",
