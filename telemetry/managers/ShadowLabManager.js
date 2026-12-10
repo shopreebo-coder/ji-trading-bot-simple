@@ -97,6 +97,8 @@ class ShadowLabManager {
     this.batchLimit = options.batchLimit || DEFAULT_BATCH_LIMIT;
     this.pollIntervalMs = options.pollIntervalMs || DEFAULT_POLL_MS;
     this.logger = options.logger || null;
+    this.canWrite = typeof options.canWrite === "function" ? options.canWrite : null;
+    this._lastStoragePause = null;
 
     this._lastId = 0;
     this._timer = null;
@@ -162,6 +164,15 @@ class ShadowLabManager {
    */
   async reconcileOnce() {
     if (this._reconciling) return { signals: 0, evals: 0, outcomes: 0, scanned: 0, maxId: this._lastId, skipped: true };
+    if (this.canWrite) {
+      let permission = false;
+      try { permission = await this.canWrite(); } catch (_) { permission = false; }
+      if (!permission) {
+        this._lastStoragePause = new Date().toISOString();
+        return { signals: 0, evals: 0, outcomes: 0, scanned: 0, maxId: this._lastId, skipped: true, reason: "storage_budget_blocked" };
+      }
+      this._lastStoragePause = null;
+    }
     this._reconciling = true;
     const result = { signals: 0, evals: 0, outcomes: 0, scanned: 0, maxId: this._lastId };
     try {
@@ -433,6 +444,14 @@ class ShadowLabManager {
    * @returns {{inserted:boolean, dedupeKey:string, ...aggregates}}
    */
   async snapshotExpectancy(scope = "ALL") {
+    if (this.canWrite) {
+      let permission = false;
+      try { permission = await this.canWrite(); } catch (_) { permission = false; }
+      if (!permission) {
+        this._lastStoragePause = new Date().toISOString();
+        return { inserted: false, skipped: true, reason: "storage_budget_blocked" };
+      }
+    }
     const agg = await this.computeExpectancy(scope);
     const dedupe = `exp:${this.provenance.configHash}:${agg.scope}:${agg.resolvedTrades}`;
     const values = this.provenance.stamp({
@@ -577,6 +596,7 @@ class ShadowLabManager {
       ...this._stats,
       lastId: this._lastId,
       started: this._started,
+      storagePausedAt: this._lastStoragePause,
       provenance: {
         runId: this.provenance.runId,
         buildId: this.provenance.buildId,
