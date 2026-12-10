@@ -43,7 +43,6 @@
  *   slm.stop();
  */
 
-const { db: sharedDb } = require("../db-adapter");
 const { createProvenance, confidenceLevel } = require("./shadowLabProvenance");
 
 // Source event types the research layer consumes (read-only).
@@ -92,7 +91,8 @@ class ShadowLabManager {
    * @param {object}   [options.logger]        { info(), error() } (optional)
    */
   constructor(options = {}) {
-    this.db = options.db || sharedDb;
+    // Avoid opening the shared SQLite database when a test or caller injects a DB.
+    this.db = options.db || require("../db-adapter").db;
     this.provenance = options.provenance || createProvenance({ env: options.env });
     this.batchLimit = options.batchLimit || DEFAULT_BATCH_LIMIT;
     this.pollIntervalMs = options.pollIntervalMs || DEFAULT_POLL_MS;
