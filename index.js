@@ -1459,6 +1459,7 @@ async function manageTrades() {
         delete tradeTimeToDd[trade.id];
         delete tradeBeTime[trade.id];
         delete tradePostEntryLogged[trade.id];
+        delete tradeEntryMeta[trade.id];     // release entry metadata only after close commit succeeds
         delete tradeSignalId[trade.id];
         delete tradeEntry2MinBest[trade.id];
         delete lastSnapshotTime[trade.id];
