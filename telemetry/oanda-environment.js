@@ -5,7 +5,7 @@ const OANDA_ENDPOINTS = Object.freeze({
   live: "https://api-fxtrade.oanda.com",
 });
 
-function resolveOandaEnvironment(rawValue = "practice") {
+function resolveOandaEnvironment(rawValue) {
   const environment = String(rawValue ?? "").trim().toLowerCase();
   if (!Object.prototype.hasOwnProperty.call(OANDA_ENDPOINTS, environment)) {
     throw new Error("unsupported_oanda_environment");
