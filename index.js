@@ -40,13 +40,10 @@ console.log("FOREX ENGINE PRO v39.1 (BALANCED MTF)");
 const API_KEY    = process.env.OANDA_API_KEY;
 const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
 
-const OANDA_ENV = String(
+const { resolveOandaEnvironment } = require("./telemetry/oanda-environment");
+const { environment: OANDA_ENV, baseUrl: BASE_URL } = resolveOandaEnvironment(
   process.env.OANDA_ENV || process.env.OANDA_ENVIRONMENT || "practice"
-).trim().toLowerCase();
-const BASE_URL =
-  OANDA_ENV === "live"
-    ? "https://api-fxtrade.oanda.com"
-    : "https://api-fxpractice.oanda.com";
+);
 
 const SYMBOLS          = process.env.SYMBOLS.split(",");
 // DISABLED_SYMBOLS — set in Railway env to pause weak pairs without redeploy
