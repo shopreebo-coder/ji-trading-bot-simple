@@ -1,5 +1,11 @@
 "use strict";
 
+function extractOpenTrades(data) {
+  const trades = data?.trades;
+  if (!Array.isArray(trades)) throw new Error("invalid_open_trades_response");
+  return trades;
+}
+
 function extractAccountRiskSnapshot(data) {
   const balance = Number(data?.account?.balance);
   const marginUsed = Number(data?.account?.marginUsed);
@@ -31,4 +37,4 @@ function extractSpreadPips(data, symbol) {
   return { ask, bid, spreadPips: spread };
 }
 
-module.exports = { extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips };
+module.exports = { extractOpenTrades, extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips };
