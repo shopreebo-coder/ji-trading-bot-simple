@@ -119,3 +119,35 @@ test("recovery does not clear unresolved intent when broker lookup fails", async
     assert.equal((await listPendingCloseIntents(db)).length, 1);
   } finally { db.close(); }
 });
+
+test("recovery restores persisted snapshot and invokes post-commit callback once", async () => {
+  const db = makeDb();
+  let callbacks = 0;
+  try {
+    await migrateCloseRecovery(db);
+    await beginCloseIntent(db, {
+      intentId: "intent-snapshot",
+      tradeId: "trade-snapshot",
+      transactionCursor: "200",
+      metadata: { closeEvent: { type: "trade_close", reason: "TIME EXIT" }, metrics: { pips: 1.2 } },
+    });
+    const result = await recoverPendingCloseIntents({
+      db,
+      fetchTransactionsSince: async () => ({
+        lastTransactionID: "202",
+        transactions: [{ id: "202", type: "ORDER_FILL", tradesClosed: [{ tradeID: "trade-snapshot" }] }],
+      }),
+      buildRecoveredEvent: async ({ metadata }) => {
+        assert.equal(metadata.closeEvent.reason, "TIME EXIT");
+        return metadata.closeEvent;
+      },
+      onCommitted: async ({ metadata }) => {
+        assert.equal(metadata.metrics.pips, 1.2);
+        callbacks++;
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(callbacks, 1);
+    assert.equal((await db.get("SELECT COUNT(*) AS n FROM events")).n, 1);
+  } finally { db.close(); }
+});
