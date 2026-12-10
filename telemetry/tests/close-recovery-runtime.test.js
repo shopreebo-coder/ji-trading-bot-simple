@@ -78,13 +78,13 @@ test("runtime persists exact confirmation before reporting committed", async () 
   } finally { db.close(); }
 });
 
-test("runtime blocks a new close while an earlier intent is unresolved", async () => {
+test("runtime blocks duplicate close for the same trade but permits another managed trade", async () => {
   const db = makeDb();
   let submitted = 0;
   const runtime = createCloseRecoveryRuntime({
     db,
     getTransactionCursor: async () => "cursor-30",
-    submitClose: async () => { submitted++; return {}; },
+    submitClose: async () => { submitted++; throw new Error("network_timeout"); },
     verifyCloseFill: async () => ({ confirmed: true, transactionId: "tx-31" }),
     buildCloseEvent: async () => ({ type: "trade_close" }),
   });
@@ -94,10 +94,15 @@ test("runtime blocks a new close while an earlier intent is unresolved", async (
       intentId: "pending-intent",
       tradeId: "trade-pending",
       transactionCursor: "cursor-29",
+      metadata: { closeEvent: { type: "trade_close", reason: "PROFIT PROTECTION" } },
     });
-    const result = await runtime.close({ tradeId: "trade-new" });
-    assert.equal(result.status, "BLOCKED");
-    assert.equal(result.reason, "UNRESOLVED_CLOSE_INTENTS");
-    assert.equal(submitted, 0);
+    const sameTrade = await runtime.close({ tradeId: "trade-pending" });
+    assert.equal(sameTrade.status, "BLOCKED");
+    assert.equal(sameTrade.reason, "TRADE_CLOSE_UNRESOLVED");
+    const otherTrade = await runtime.close({ tradeId: "trade-other" });
+    assert.equal(otherTrade.status, "UNKNOWN");
+    assert.equal(submitted, 1);
+    const persisted = await db.get("SELECT metadata_json FROM ai_core_close_intents WHERE intent_id = ?", "pending-intent");
+    assert.deepEqual(JSON.parse(persisted.metadata_json), { closeEvent: { type: "trade_close", reason: "PROFIT PROTECTION" } });
   } finally { db.close(); }
 });
