@@ -5,6 +5,8 @@ on:
     branches:
       - stage4-close-recovery-3gb-guard-design
     paths:
+      - "index.js"
+      - "telemetry/tests/managed-close-integration.test.js"
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
       - "telemetry/close-recovery-startup.js"
@@ -38,5 +40,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run close recovery tests
-        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js
+      - name: Check bot syntax
+        run: node --check index.js
+      - name: Run close recovery and integration tests
+        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js telemetry/tests/managed-close-integration.test.js
