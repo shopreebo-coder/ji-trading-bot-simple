@@ -121,7 +121,7 @@ function createStorageBudgetMonitor({
         usedPercent: ratio == null ? null : Number((ratio * 100).toFixed(2)),
         remainingBytes: measured.usedBytes == null ? null : Math.max(0, limitBytes - measured.usedBytes),
         status,
-        allowNonCriticalWrites: status === "NORMAL" || status === "WARNING",
+        allowNonCriticalWrites: status === "NORMAL",
         automaticDeletion: false,
         note: usePg
           ? "PostgreSQL database size is measured; Railway volume usage is not exposed by this database query."
