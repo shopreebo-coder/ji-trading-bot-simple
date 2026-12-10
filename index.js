@@ -10,6 +10,7 @@ const { listPendingCloseIntents } = require("./telemetry/close-recovery");
 const { createOandaTransactionReader } = require("./telemetry/oanda-transaction-reader");
 const { extractFullTradeCloseConfirmation } = require("./telemetry/oanda-close-confirmation");
 const { extractOpenTrades, extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips } = require("./telemetry/oanda-safety");
+const { createOandaLivePreflight } = require("./telemetry/oanda-live-preflight");
 const { classifyDMetaReaction } = require("./telemetry/managers/DMetaAdvisoryContract");
 const cooperativeManager = new CooperativeManager();
 
@@ -42,7 +43,7 @@ const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
 
 const { resolveOandaEnvironment } = require("./telemetry/oanda-environment");
 const { environment: OANDA_ENV, baseUrl: BASE_URL } = resolveOandaEnvironment(
-  process.env.OANDA_ENV || process.env.OANDA_ENVIRONMENT || "practice"
+  process.env.OANDA_ENV || process.env.OANDA_ENVIRONMENT
 );
 
 const SYMBOLS          = process.env.SYMBOLS.split(",");
@@ -2984,6 +2985,14 @@ function startBlockSummaryPrinter() {
 (async () => {
   try {
     if (!telemetryDb) throw new Error("close_recovery_database_unavailable");
+    const livePreflight = createOandaLivePreflight({
+      axios, accountId: ACCOUNT_ID, apiKey: API_KEY, environment: OANDA_ENV,
+    });
+    const liveAccount = await livePreflight();
+    console.log(
+      `[LIVE_PREFLIGHT] readOnly=true currency=${liveAccount.currency} balance=${liveAccount.balance} ` +
+      `marginUsed=${liveAccount.marginUsed} openTrades=${liveAccount.openTradeCount}`
+    );
     await initializeCloseRecovery();
     startBlockSummaryPrinter();
     await runBot();
