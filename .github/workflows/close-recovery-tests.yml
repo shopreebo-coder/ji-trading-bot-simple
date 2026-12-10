@@ -8,14 +8,11 @@ on:
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
       - "telemetry/close-recovery-startup.js"
-      - "telemetry/tests/close-recovery-startup.test.js"
       - "telemetry/oanda-close-confirmation.js"
       - "telemetry/oanda-transaction-reader.js"
-      - "telemetry/tests/oanda-transaction-reader.test.js"
-      - "telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js"
-      - "telemetry/oanda-transaction-reader.js"
-      - "telemetry/tests/oanda-transaction-reader.test.js"
       - "telemetry/tests/close-recovery*.test.js"
+      - "telemetry/tests/oanda-close-confirmation.test.js"
+      - "telemetry/tests/oanda-transaction-reader.test.js"
       - ".github/workflows/close-recovery-tests.yml"
   pull_request:
     branches:
@@ -23,7 +20,12 @@ on:
     paths:
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
+      - "telemetry/close-recovery-startup.js"
+      - "telemetry/oanda-close-confirmation.js"
+      - "telemetry/oanda-transaction-reader.js"
       - "telemetry/tests/close-recovery*.test.js"
+      - "telemetry/tests/oanda-close-confirmation.test.js"
+      - "telemetry/tests/oanda-transaction-reader.test.js"
       - ".github/workflows/close-recovery-tests.yml"
 
 jobs:
@@ -37,4 +39,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run close recovery tests
-        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js
+        run: node --test telemetry/tests/close-recovery.test.js telemetry/tests/close-recovery-runtime.test.js telemetry/tests/close-recovery-startup.test.js telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js
