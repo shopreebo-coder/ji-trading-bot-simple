@@ -29,6 +29,8 @@ on:
       - "telemetry/close-recovery-startup.js"
       - "telemetry/oanda-close-confirmation.js"
       - "telemetry/oanda-transaction-reader.js"
+      - "telemetry/oanda-safety.js"
+      - "telemetry/tests/oanda-practice-safety.test.js"
       - "telemetry/tests/close-recovery*.test.js"
       - "telemetry/tests/oanda-close-confirmation.test.js"
       - "telemetry/tests/oanda-transaction-reader.test.js"
