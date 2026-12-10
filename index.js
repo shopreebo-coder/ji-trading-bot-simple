@@ -9,7 +9,7 @@ const { recoverPendingCloseIntents } = require("./telemetry/close-recovery-start
 const { listPendingCloseIntents } = require("./telemetry/close-recovery");
 const { createOandaTransactionReader } = require("./telemetry/oanda-transaction-reader");
 const { extractFullTradeCloseConfirmation } = require("./telemetry/oanda-close-confirmation");
-const { extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips } = require("./telemetry/oanda-safety");
+const { extractOpenTrades, extractAccountRiskSnapshot, extractAccountBalance, extractSpreadPips } = require("./telemetry/oanda-safety");
 const { classifyDMetaReaction } = require("./telemetry/managers/DMetaAdvisoryContract");
 const cooperativeManager = new CooperativeManager();
 
@@ -979,9 +979,7 @@ async function getOpenTrades() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/openTrades`,
       { headers, timeout: 10000 },
     );
-    const trades = res?.data?.trades;
-    if (!Array.isArray(trades)) throw new Error("invalid_open_trades_response");
-    return trades;
+    return extractOpenTrades(res?.data);
   } catch (err) {
     console.log("Open trades error", err.message);
     return null; // null means unknown; never treat an API failure as an empty account
