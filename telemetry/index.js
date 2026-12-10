@@ -91,14 +91,9 @@ async function backupDatabase() {
     const ts  = new Date().toISOString().replace(/[:.]/g, "-");
     const dst = path.join(DATA_DIR, `events_backup_${ts}.db`);
     fs.copyFileSync(DB_PATH, dst);
-    const backups = fs.readdirSync(DATA_DIR)
-      .filter(f => f.startsWith("events_backup_") && f.endsWith(".db"))
-      .sort();
-    if (backups.length > 5) {
-      backups.slice(0, backups.length - 5).forEach(f => {
-        try { fs.unlinkSync(path.join(DATA_DIR, f)); } catch (_) {}
-      });
-    }
+    // Backups are retained. Storage pressure must never trigger automatic
+    // deletion of historical database copies; cleanup requires an explicit,
+    // separately reviewed retention policy.
     console.log(`[TELEMETRY] Backup: ${dst}`);
     return { ok: true, path: dst };
   } catch (err) {
