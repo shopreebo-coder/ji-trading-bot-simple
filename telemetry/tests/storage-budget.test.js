@@ -1,4 +1,5 @@
 "use strict";
+// Storage budget contract tests; no Railway volume or broker is modified.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
