@@ -6,6 +6,8 @@ on:
       - stage4-close-recovery-3gb-guard-design
     paths:
       - "index.js"
+      - "telemetry/index.js"
+      - "telemetry/server.js"
       - "telemetry/tests/managed-close-integration.test.js"
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
@@ -29,6 +31,8 @@ on:
       - main
     paths:
       - "index.js"
+      - "telemetry/index.js"
+      - "telemetry/server.js"
       - "telemetry/tests/managed-close-integration.test.js"
       - "telemetry/close-recovery.js"
       - "telemetry/close-recovery-runtime.js"
