@@ -1,3 +1,4 @@
+// Read-only Practice preflight tests; injected HTTP client, no broker network calls.
 "use strict";
 
 const test = require("node:test");
