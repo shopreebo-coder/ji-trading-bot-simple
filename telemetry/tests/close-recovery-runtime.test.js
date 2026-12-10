@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { DatabaseSync } = require("node:sqlite");
 const { createCloseRecoveryRuntime } = require("../close-recovery-runtime");
+const { beginCloseIntent } = require("../close-recovery");
 
 function makeDb() {
   const raw = new DatabaseSync(":memory:");
@@ -74,5 +75,29 @@ test("runtime persists exact confirmation before reporting committed", async () 
     assert.equal(result.status, "COMMITTED");
     assert.equal((await db.get("SELECT COUNT(*) AS n FROM events")).n, 1);
     assert.equal((await db.get("SELECT status FROM ai_core_close_intents")).status, "COMMITTED");
+  } finally { db.close(); }
+});
+
+test("runtime blocks a new close while an earlier intent is unresolved", async () => {
+  const db = makeDb();
+  let submitted = 0;
+  const runtime = createCloseRecoveryRuntime({
+    db,
+    getTransactionCursor: async () => "cursor-30",
+    submitClose: async () => { submitted++; return {}; },
+    verifyCloseFill: async () => ({ confirmed: true, transactionId: "tx-31" }),
+    buildCloseEvent: async () => ({ type: "trade_close" }),
+  });
+  try {
+    await runtime.initialize();
+    await beginCloseIntent(db, {
+      intentId: "pending-intent",
+      tradeId: "trade-pending",
+      transactionCursor: "cursor-29",
+    });
+    const result = await runtime.close({ tradeId: "trade-new" });
+    assert.equal(result.status, "BLOCKED");
+    assert.equal(result.reason, "UNRESOLVED_CLOSE_INTENTS");
+    assert.equal(submitted, 0);
   } finally { db.close(); }
 });
