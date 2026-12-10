@@ -13,7 +13,7 @@ const PROCESS_STARTED_AT = new Date().toISOString();
 const express    = require("express");
 const path       = require("path");
 const { spawn }  = require("child_process");
-const { db, emitter, logEvent, getLastId, backupDatabase, getDbStats, DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG } = require("./index");
+const { db, emitter, logEvent, getLastId, backupDatabase, getDbStats, DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG, storageBudget } = require("./index");
 const { shadowLab, getShadowMode, setShadowMode, getShadowMemoryStats } = require("./shadowlab");
 const { shadowM, getShadowMStats, getShadowMTrades, getShadowMTimeline } = require("./shadowm");
 const { ShadowDMetaManager } = require("./managers/ShadowDMetaManager");
@@ -41,8 +41,15 @@ const memoryIntegration = new LiveMemoryIntegration({
 // know whether the tables are being actively populated. The manager instance is
 // cheap to construct (no side effects, no timers until start()).
 const SHADOW_LAB_RESEARCH_ENABLED = (process.env.SHADOW_LAB_RESEARCH || "off").toLowerCase() === "on";
+const canWriteOptionalResearch = async () => {
+  const usage = await storageBudget.getUsage();
+  // Pause optional research once the 80% warning threshold is reached.
+  // UNKNOWN is fail-closed. Critical trading/telemetry writes are unaffected.
+  return usage.status === "NORMAL";
+};
 const shadowLabResearch = new ShadowLabManager({
   db,
+  canWrite: canWriteOptionalResearch,
   logger: { info: (m) => console.log(m), error: (m) => console.error(m) },
 });
 
@@ -56,6 +63,7 @@ const shadowLabResearch = new ShadowLabManager({
 const KNOWLEDGE_LAYER_ENABLED = (process.env.KNOWLEDGE_LAYER || "off").toLowerCase() === "on";
 const knowledge = new KnowledgeManager({
   db,
+  canWrite: canWriteOptionalResearch,
   logger: { info: (m) => console.log(m), error: (m) => console.error(m) },
 });
 
