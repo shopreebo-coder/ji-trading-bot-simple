@@ -15,6 +15,8 @@ const { db, DB_PATH, DATA_DIR, DATA_DIR_EXPLICIT, USE_PG } = require("./db-adapt
 const EventEmitter = require("events");
 const fs   = require("fs");
 const path = require("path");
+const { createStorageBudgetMonitor } = require("./storage-budget");
+const storageBudget = createStorageBudgetMonitor({ db, usePg: USE_PG, dbPath: DB_PATH, dataDir: DATA_DIR });
 
 // ── Event emitter (in-process SSE fan-out) ────────────────────────────────────
 const emitter = new EventEmitter();
@@ -114,9 +116,10 @@ async function getDbStats() {
     );
     const oldest = (await db.get("SELECT ts FROM events ORDER BY id ASC  LIMIT 1"))?.ts ?? null;
     const newest = (await db.get("SELECT ts FROM events ORDER BY id DESC LIMIT 1"))?.ts ?? null;
-    return { total, types, oldest, newest, path: DB_PATH };
+    const storage = await storageBudget.getUsage();
+    return { total, types, oldest, newest, path: DB_PATH, storage };
   } catch (err) {
-    return { total: 0, types: [], path: DB_PATH, error: err.message };
+    return { total: 0, types: [], path: DB_PATH, storage: null, error: err.message };
   }
 }
 
@@ -131,6 +134,7 @@ async function getDbStats() {
         : "⚠ EPHEMERAL on Railway (DATA_DIR not set — add PostgreSQL service to Railway)";
     console.log(`[TELEMETRY] DB       : ${s.path}`);
     console.log(`[TELEMETRY] Storage  : ${pMark}`);
+    if (s.storage) console.log(`[STORAGE_BUDGET] status=${s.storage.status} scope=${s.storage.measurementScope} usedBytes=${s.storage.usedBytes ?? "unknown"} limitBytes=${s.storage.limitBytes}`);
     console.log(
       `[TELEMETRY] Events   : ${s.total}` +
       ` | oldest: ${s.oldest ? s.oldest.slice(0, 10) : "—"}` +
@@ -145,5 +149,5 @@ async function getDbStats() {
 module.exports = {
   logEvent, db, emitter, BOT_ID,
   DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG,
-  getLastId, backupDatabase, getDbStats,
+  getLastId, backupDatabase, getDbStats, storageBudget,
 };
