@@ -10,7 +10,11 @@ on:
       - "telemetry/close-recovery-startup.js"
       - "telemetry/tests/close-recovery-startup.test.js"
       - "telemetry/oanda-close-confirmation.js"
-      - "telemetry/tests/oanda-close-confirmation.test.js"
+      - "telemetry/oanda-transaction-reader.js"
+      - "telemetry/tests/oanda-transaction-reader.test.js"
+      - "telemetry/tests/oanda-close-confirmation.test.js telemetry/tests/oanda-transaction-reader.test.js"
+      - "telemetry/oanda-transaction-reader.js"
+      - "telemetry/tests/oanda-transaction-reader.test.js"
       - "telemetry/tests/close-recovery*.test.js"
       - ".github/workflows/close-recovery-tests.yml"
   pull_request:
