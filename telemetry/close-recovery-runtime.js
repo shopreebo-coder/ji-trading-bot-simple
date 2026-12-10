@@ -124,7 +124,9 @@ function createCloseRecoveryRuntime({
       transactionId: String(confirmation.transactionId),
       event,
     });
-    if (onCommitted) await onCommitted({ tradeId: id, intentId, confirmation, committed, metadata, event });
+    if (onCommitted && !committed.duplicate) {
+      await onCommitted({ tradeId: id, intentId, confirmation, committed, metadata, event });
+    }
     return { ok: true, status: "COMMITTED", intentId, confirmation, committed };
   }
 
