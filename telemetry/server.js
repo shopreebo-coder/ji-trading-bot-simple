@@ -40,7 +40,7 @@ const memoryIntegration = new LiveMemoryIntegration({
 // always registered (purely additive) and report `researchEnabled` so callers
 // know whether the tables are being actively populated. The manager instance is
 // cheap to construct (no side effects, no timers until start()).
-const SHADOW_LAB_RESEARCH_ENABLED = (process.env.SHADOW_LAB_RESEARCH || "off").toLowerCase() === "on";
+const SHADOW_LAB_RESEARCH_ENABLED = (process.env.SHADOW_LAB_RESEARCH || "on").toLowerCase() === "on";
 const canWriteOptionalResearch = async () => {
   const usage = await storageBudget.getUsage();
   // Pause optional research once the 80% warning threshold is reached.
@@ -60,10 +60,9 @@ const shadowLabResearch = new ShadowLabManager({
 // or risk decisions. The flag defaults OFF: when off the builder NEVER starts, so
 // there is ZERO change to the process (complete no-op). The read-only endpoints
 // below are always registered (purely additive) and report `knowledgeEnabled`.
-const KNOWLEDGE_LAYER_ENABLED = (process.env.KNOWLEDGE_LAYER || "off").toLowerCase() === "on";
+const KNOWLEDGE_LAYER_ENABLED = (process.env.KNOWLEDGE_LAYER || "on").toLowerCase() === "on";
 const knowledge = new KnowledgeManager({
   db,
-  canWrite: canWriteOptionalResearch,
   logger: { info: (m) => console.log(m), error: (m) => console.error(m) },
 });
 
