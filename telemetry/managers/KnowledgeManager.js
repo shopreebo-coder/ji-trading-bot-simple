@@ -131,15 +131,10 @@ class KnowledgeManager {
    */
   async snapshotAll() {
     if (this._building) return { skipped: true, reason: "already-building" };
-    if (this.canWrite) {
-      let permission = false;
-      try { permission = await this.canWrite(); } catch (_) { permission = false; }
-      if (!permission) {
-        this._lastStoragePause = new Date().toISOString();
-        return { skipped: true, reason: "storage_budget_blocked" };
-      }
-      this._lastStoragePause = null;
-    }
+    // Learning/knowledge consolidation is a priority operation: do not pause it
+    // at the optional-research warning threshold. Storage pressure pauses new
+    // optional ingestion; this builder must still summarize already-collected data.
+    this._lastStoragePause = null;
     this._building = true;
     const startedAt = Date.now();
     const results = [];
