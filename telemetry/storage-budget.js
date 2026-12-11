@@ -14,7 +14,7 @@ function finiteBytes(value) {
 }
 
 function classifyUsage(usedBytes, limitBytes) {
-  if (usedBytes == null) return "UNKNOWN";
+  if (usedBytes == null || !Number.isFinite(limitBytes) || limitBytes <= 0) return "UNKNOWN";
   const ratio = usedBytes / limitBytes;
   if (ratio >= 1) return "LIMIT_REACHED";
   if (ratio >= CRITICAL_RATIO) return "CRITICAL";
@@ -36,26 +36,39 @@ function createStorageBudgetMonitor({
   if (!Number.isSafeInteger(limitBytes) || limitBytes <= 0) throw new Error("storage_monitor_invalid_limit");
 
   async function measurePostgres() {
-    const database = await db.get("SELECT pg_database_size(current_database()) AS database_bytes");
-    const tables = await db.all(
-      `SELECT relname AS table_name, pg_total_relation_size(relid) AS total_bytes
-         FROM pg_catalog.pg_statio_user_tables
-        ORDER BY pg_total_relation_size(relid) DESC
-        LIMIT 30`
-    );
-    const usedBytes = finiteBytes(database?.database_bytes);
+    let databaseBytes = null;
+    let tables = [];
+    let measurementError = null;
+    try {
+      const database = await db.get("SELECT pg_database_size(current_database()) AS database_bytes");
+      databaseBytes = finiteBytes(database?.database_bytes);
+      try {
+        tables = await db.all(
+          `SELECT relname AS table_name, pg_total_relation_size(relid) AS total_bytes
+             FROM pg_catalog.pg_statio_user_tables
+            ORDER BY pg_total_relation_size(relid) DESC
+            LIMIT 30`
+        ) || [];
+      } catch (_) {
+        // Table detail is diagnostic only; it is not a substitute for volume usage.
+      }
+    } catch (error) {
+      measurementError = error?.message || "postgres_database_measurement_failed";
+    }
+
     return {
       backend: "postgres",
       measurementScope: "current_database_only",
-      usedBytes,
-      databaseBytes: usedBytes,
+      usedBytes: null,
+      databaseBytes,
       volumeUsedBytes: null,
       volumeTotalBytes: null,
-      tables: (tables || []).map(row => ({
+      tables: tables.map(row => ({
         name: String(row.table_name),
         bytes: finiteBytes(row.total_bytes),
       })),
       volumeMeasurementAvailable: false,
+      measurementError,
     };
   }
 
@@ -90,42 +103,74 @@ function createStorageBudgetMonitor({
       try {
         const info = statfs(dataDir);
         const blockSize = Number(info.bsize);
-        volumeTotalBytes = finiteBytes(blockSize * Number(info.blocks));
-        volumeUsedBytes = finiteBytes(blockSize * (Number(info.blocks) - Number(info.bfree)));
-        filesystem = dataDir;
+        const blocks = Number(info.blocks);
+        const freeBlocks = Number(info.bfree);
+        if (Number.isFinite(blockSize) && blockSize > 0 &&
+            Number.isFinite(blocks) && blocks > 0 &&
+            Number.isFinite(freeBlocks) && freeBlocks >= 0 && freeBlocks <= blocks) {
+          volumeTotalBytes = finiteBytes(blockSize * blocks);
+          volumeUsedBytes = finiteBytes(blockSize * (blocks - freeBlocks));
+          filesystem = dataDir;
+        }
       } catch (_) {}
     }
-    const usedBytes = volumeUsedBytes ?? databaseBytes;
+
+    const volumeMeasurementAvailable = volumeUsedBytes != null && volumeTotalBytes != null;
     return {
       backend: "sqlite",
-      measurementScope: volumeUsedBytes == null ? "database_files_only" : "filesystem_containing_data_dir",
-      usedBytes,
+      measurementScope: volumeMeasurementAvailable ? "filesystem_containing_data_dir" : "database_files_only",
+      // Never use database-file size as a proxy for total filesystem usage.
+      usedBytes: volumeMeasurementAvailable ? volumeUsedBytes : null,
       databaseBytes,
       volumeUsedBytes,
       volumeTotalBytes,
       tables: [],
       files,
       filesystem,
-      volumeMeasurementAvailable: volumeUsedBytes != null,
+      volumeMeasurementAvailable,
     };
   }
 
   return {
     async getUsage() {
-      const measured = usePg ? await measurePostgres() : measureSqlite();
-      const status = classifyUsage(measured.usedBytes, limitBytes);
-      const ratio = measured.usedBytes == null ? null : measured.usedBytes / limitBytes;
+      let measured;
+      try {
+        measured = usePg ? await measurePostgres() : measureSqlite();
+      } catch (error) {
+        measured = {
+          backend: usePg ? "postgres" : "sqlite",
+          measurementScope: "unavailable",
+          usedBytes: null,
+          databaseBytes: null,
+          volumeUsedBytes: null,
+          volumeTotalBytes: null,
+          tables: [],
+          files: [],
+          volumeMeasurementAvailable: false,
+          measurementError: error?.message || "storage_measurement_failed",
+        };
+      }
+
+      // A volume smaller than the configured 3 GiB cap becomes the effective cap.
+      const effectiveLimitBytes = measured.volumeTotalBytes == null
+        ? limitBytes
+        : Math.min(limitBytes, measured.volumeTotalBytes);
+      const status = measured.volumeMeasurementAvailable
+        ? classifyUsage(measured.usedBytes, effectiveLimitBytes)
+        : "UNKNOWN";
+      const ratio = measured.usedBytes == null ? null : measured.usedBytes / effectiveLimitBytes;
       return {
         ...measured,
-        limitBytes,
+        configuredLimitBytes: limitBytes,
+        limitBytes: effectiveLimitBytes,
         usedPercent: ratio == null ? null : Number((ratio * 100).toFixed(2)),
-        remainingBytes: measured.usedBytes == null ? null : Math.max(0, limitBytes - measured.usedBytes),
+        remainingBytes: measured.usedBytes == null ? null : Math.max(0, effectiveLimitBytes - measured.usedBytes),
         status,
         allowNonCriticalWrites: status === "NORMAL",
         automaticDeletion: false,
-        note: usePg
-          ? "PostgreSQL database size is measured; Railway volume usage is not exposed by this database query."
-          : "Filesystem usage is measured at DATA_DIR when statfs is available; no files are deleted.",
+        note: measured.volumeMeasurementAvailable
+          ? "Filesystem usage is measured at DATA_DIR; the effective cap is the lower of the configured limit and filesystem capacity. No files are deleted."
+          : "Full volume usage is unavailable. Database size alone is diagnostic and writes guarded by this budget remain paused; no files are deleted.",
       };
     },
   };
