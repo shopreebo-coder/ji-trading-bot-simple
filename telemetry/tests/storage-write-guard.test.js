@@ -5,17 +5,17 @@ const assert = require("node:assert/strict");
 const { KnowledgeManager } = require("../managers/KnowledgeManager");
 const { ShadowLabManager } = require("../managers/ShadowLabManager");
 
-test("Knowledge Layer skips optional snapshot writes when storage budget is not NORMAL", async () => {
+test("Knowledge Layer continues consolidating collected data when optional research writes are paused", async () => {
   const manager = new KnowledgeManager({
     db: { all: async () => [], get: async () => null, run: async () => ({ changes: 0 }) },
     canWrite: async () => false,
     logger: { info() {}, error() {} },
   });
   const result = await manager.snapshotAll();
-  assert.equal(result.skipped, true);
-  assert.equal(result.reason, "storage_budget_blocked");
+  assert.equal(result.skipped, undefined);
+  assert.equal(result.ok, true);
   assert.equal(manager._building, false);
-  assert.ok(manager._lastStoragePause);
+  assert.equal(manager._lastStoragePause, null);
 });
 
 test("Shadow LAB pauses reconciliation before reading or writing when storage is constrained", async () => {
