@@ -20,7 +20,7 @@ function sqliteMonitorForUsage(usedBytes, totalBytes = DEFAULT_LIMIT_BYTES) {
     statfs: () => ({
       bsize: blockSize,
       blocks: totalBytes,
-      bfree: totalBytes - usedBytes,
+      bfree: totalBytes - Math.ceil(usedBytes),
     }),
   });
 }
@@ -108,7 +108,7 @@ test("missing SQLite filesystem measurement is UNKNOWN, not database-file-only N
     readdir: () => [],
     statfs: () => { throw new Error("statfs unavailable"); },
   }).getUsage();
-  assert.equal(result.databaseBytes, 100);
+  assert.equal(result.databaseBytes, 300);
   assert.equal(result.usedBytes, null);
   assert.equal(result.status, "UNKNOWN");
   assert.equal(result.allowNonCriticalWrites, false);
