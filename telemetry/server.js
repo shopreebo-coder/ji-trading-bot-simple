@@ -12,8 +12,10 @@ const PROCESS_STARTED_AT = new Date().toISOString();
 
 const express    = require("express");
 const path       = require("path");
+const crypto     = require("crypto");
 const { spawn }  = require("child_process");
 const { db, emitter, logEvent, getLastId, backupDatabase, getDbStats, DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG, storageBudget } = require("./index");
+const { createAlertService } = require("./alerts");
 const { shadowLab, getShadowMode, setShadowMode, getShadowMemoryStats } = require("./shadowlab");
 const { shadowM, getShadowMStats, getShadowMTrades, getShadowMTimeline } = require("./shadowm");
 const { ShadowDMetaManager } = require("./managers/ShadowDMetaManager");
@@ -288,6 +290,26 @@ const app  = express();
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
+
+// FOREX AI ALERT — authenticated alert ingestion and read-only history.
+// ALERT_INGEST_TOKEN must be a separate, random secret of at least 32 characters.
+const alertService = createAlertService({ logEvent });
+function hasValidAlertToken(req) {
+  const expected = process.env.ALERT_INGEST_TOKEN || "";
+  const header = req.get("authorization") || "";
+  const supplied = header.match(/^Bearer\\s+(.+)$/i)?.[1] || "";
+  if (expected.length < 32 || !supplied) return false;
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  return expectedBytes.length === suppliedBytes.length &&
+    crypto.timingSafeEqual(expectedBytes, suppliedBytes);
+}
+function requireAlertToken(req, res) {
+  if (hasValidAlertToken(req)) return true;
+  res.status(401).json({ ok: false, error: "Unauthorized" });
+  return false;
+}
+
 
 // ── live state (from stdout parsing) ─────────────────────────────────────────
 const live = {
@@ -4401,6 +4423,57 @@ if (SHADOW_OS_MEMORY_ENABLED) {
 // ── root → dashboard ──────────────────────────────────────────────────────────
 app.get("/", async (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// ── FOREX AI ALERT — authenticated alert intake + retained history ────────────
+// This channel only records and delivers notifications. It has no trading hooks.
+app.post("/api/alerts", async (req, res) => {
+  if (!requireAlertToken(req, res)) return;
+  try {
+    const result = await alertService.sendAlert(req.body);
+    res.status(result.stored ? 202 : 503).json(result);
+  } catch (error) {
+    const status = error.code === "INVALID_ALERT" ? 400 : 500;
+    res.status(status).json({ ok: false, error: error.message || "Alert processing failed" });
+  }
+});
+
+app.get("/api/alerts", async (req, res) => {
+  if (!requireAlertToken(req, res)) return;
+  try {
+    const requested = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(requested) ? Math.max(1, Math.min(100, requested)) : 50;
+    const [alertRows, deliveryRows] = await Promise.all([
+      db.all("SELECT id, ts, data FROM events WHERE type=? ORDER BY id DESC LIMIT ?", "ai_alert", limit),
+      db.all("SELECT data FROM events WHERE type=? ORDER BY id DESC LIMIT ?", "ai_alert_delivery", limit * 3),
+    ]);
+    const deliveries = new Map();
+    for (const row of deliveryRows || []) {
+      try {
+        const data = typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+        if (data?.alertId && !deliveries.has(data.alertId)) deliveries.set(data.alertId, data);
+      } catch (_) {}
+    }
+    const alerts = (alertRows || []).map(row => {
+      let data = {};
+      try { data = typeof row.data === "string" ? JSON.parse(row.data) : (row.data || {}); } catch (_) {}
+      const delivery = data.alertId ? deliveries.get(data.alertId) : null;
+      return {
+        id: row.id,
+        timestamp: row.ts,
+        ...data,
+        delivery: delivery ? {
+          delivered: delivery.delivered === true,
+          reason: delivery.reason || null,
+          error: delivery.error || null,
+          timestamp: delivery.timestamp || null,
+        } : { delivered: false, reason: "delivery_status_unknown" },
+      };
+    });
+    res.json({ ok: true, count: alerts.length, alerts });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message || "Alert history unavailable" });
+  }
 });
 
 // ── API: GET /api/telemetry/health — Sprint 7.2 completeness counters ─────────
