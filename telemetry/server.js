@@ -15,7 +15,7 @@ const path       = require("path");
 const crypto     = require("crypto");
 const { spawn }  = require("child_process");
 const { db, emitter, logEvent, getLastId, backupDatabase, getDbStats, DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG, storageBudget } = require("./index");
-const { createAlertService } = require("./alerts");
+const { createAlertService, createAlertRateLimiter } = require("./alerts");
 const { shadowLab, getShadowMode, setShadowMode, getShadowMemoryStats } = require("./shadowlab");
 const { shadowM, getShadowMStats, getShadowMTrades, getShadowMTimeline } = require("./shadowm");
 const { ShadowDMetaManager } = require("./managers/ShadowDMetaManager");
@@ -294,6 +294,7 @@ app.use(express.static(path.join(__dirname, "public")));
 // FOREX AI ALERT — authenticated alert ingestion and read-only history.
 // ALERT_INGEST_TOKEN must be a separate, random secret of at least 32 characters.
 const alertService = createAlertService({ logEvent });
+const allowAlertRequest = createAlertRateLimiter({ maxRequests: 30, windowMs: 60000 });
 function hasValidAlertToken(req) {
   const expected = process.env.ALERT_INGEST_TOKEN || "";
   const header = req.get("authorization") || "";
@@ -305,9 +306,16 @@ function hasValidAlertToken(req) {
     crypto.timingSafeEqual(expectedBytes, suppliedBytes);
 }
 function requireAlertToken(req, res) {
-  if (hasValidAlertToken(req)) return true;
-  res.status(401).json({ ok: false, error: "Unauthorized" });
-  return false;
+  if (!hasValidAlertToken(req)) {
+    res.status(401).json({ ok: false, error: "Unauthorized" });
+    return false;
+  }
+  const clientKey = req.ip || req.socket?.remoteAddress || "unknown";
+  if (!allowAlertRequest(clientKey)) {
+    res.status(429).json({ ok: false, error: "Alert API rate limit exceeded" });
+    return false;
+  }
+  return true;
 }
 
 
