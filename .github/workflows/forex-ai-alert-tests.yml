@@ -22,5 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check server and alert syntax
+        run: node --check telemetry/server.js && node --check telemetry/alerts.js
       - name: Run alert tests
         run: node --test telemetry/tests/alerts.test.js
