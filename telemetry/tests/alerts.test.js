@@ -39,6 +39,7 @@ test("stores alert and sends authenticated ntfy request with severity priority",
   assert.equal(result.ok, true);
   assert.equal(result.delivered, true);
   assert.equal(events[0].type, "ai_alert");
+  assert.ok(events[0].alertId);
   assert.equal(events[1].type, "ai_alert_delivery");
   assert.match(request[0], /ntfy\.sh\/random_topic_name_123456789$/);
   assert.equal(request[2].headers.Authorization, "Bearer secret");
@@ -57,7 +58,8 @@ test("keeps alert history when ntfy is not configured", async () => {
   assert.equal(result.stored, true);
   assert.equal(result.delivered, false);
   assert.equal(result.reason, "ntfy_not_configured");
-  assert.equal(events.length, 1);
+  assert.equal(events.length, 2);
+  assert.equal(events[1].reason, "ntfy_not_configured");
 });
 
 test("does not send to an invalid topic or non-HTTPS endpoint", async () => {
