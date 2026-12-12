@@ -1,7 +1,24 @@
 "use strict";
 
 const { randomUUID } = require("crypto");
-const axios = require("axios");
+const defaultHttpClient = {
+  async post(url, body, options) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeout || 8000);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: options.headers,
+        body,
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("ntfy HTTP " + response.status);
+      return response;
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+};
 
 const ALERT_TYPES = Object.freeze([
   "INFO",
@@ -62,7 +79,7 @@ function normalizeAlert(input, now) {
   };
 }
 
-function createAlertService({ logEvent, httpClient = axios, env = process.env, now = () => new Date() }) {
+function createAlertService({ logEvent, httpClient = defaultHttpClient, env = process.env, now = () => new Date() }) {
   if (typeof logEvent !== "function") throw new TypeError("logEvent dependency is required");
 
   async function sendAlert(input) {
