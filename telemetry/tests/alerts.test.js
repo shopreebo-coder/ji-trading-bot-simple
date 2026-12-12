@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createAlertService, normalizeAlert, PRIORITY } = require("../alerts");
+const { createAlertService, normalizeAlert, createAlertRateLimiter, PRIORITY } = require("../alerts");
 
 const sample = {
   type: "CRITICAL",
@@ -100,4 +100,15 @@ test("does not send when persistent history write fails", async () => {
   const result = await service.sendAlert(sample);
   assert.equal(result.reason, "history_write_failed");
   assert.equal(calls, 0);
+});
+
+test("rate limiter rejects excess requests per client and resets its window", () => {
+  let time = 1000;
+  const allow = createAlertRateLimiter({ maxRequests: 2, windowMs: 60000, now: () => time });
+  assert.equal(allow("phone"), true);
+  assert.equal(allow("phone"), true);
+  assert.equal(allow("phone"), false);
+  assert.equal(allow("other-phone"), true);
+  time += 60000;
+  assert.equal(allow("phone"), true);
 });
