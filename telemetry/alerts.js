@@ -79,6 +79,27 @@ function normalizeAlert(input, now) {
   };
 }
 
+function createAlertRateLimiter({ maxRequests = 30, windowMs = 60000, now = () => Date.now() } = {}) {
+  const buckets = new Map();
+  return function allowRequest(key) {
+    const client = String(key || "unknown");
+    const timestamp = now();
+    const current = buckets.get(client);
+    if (!current || timestamp - current.startedAt >= windowMs) {
+      buckets.set(client, { startedAt: timestamp, count: 1 });
+      if (buckets.size > 500) {
+        for (const [entry, bucket] of buckets) {
+          if (timestamp - bucket.startedAt >= windowMs) buckets.delete(entry);
+        }
+      }
+      return true;
+    }
+    if (current.count >= maxRequests) return false;
+    current.count += 1;
+    return true;
+  };
+}
+
 function createAlertService({ logEvent, httpClient = defaultHttpClient, env = process.env, now = () => new Date() }) {
   if (typeof logEvent !== "function") throw new TypeError("logEvent dependency is required");
 
@@ -174,4 +195,4 @@ function createAlertService({ logEvent, httpClient = defaultHttpClient, env = pr
   return { sendAlert };
 }
 
-module.exports = { ALERT_TYPES, PRIORITY, normalizeAlert, createAlertService };
+module.exports = { ALERT_TYPES, PRIORITY, normalizeAlert, createAlertRateLimiter, createAlertService };
