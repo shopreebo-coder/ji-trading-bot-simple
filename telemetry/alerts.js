@@ -69,6 +69,7 @@ function createAlertService({ logEvent, httpClient = axios, env = process.env, n
     const alert = normalizeAlert(input, now);
     const stored = await logEvent({
       type: "ai_alert",
+      alertId: alert.alertId,
       alertType: alert.type,
       source: alert.source,
       title: alert.title,
@@ -84,13 +85,29 @@ function createAlertService({ logEvent, httpClient = axios, env = process.env, n
       return { ok: false, stored: false, delivered: false, reason: "history_write_failed" };
     }
 
+    async function recordDelivery(delivered, reason, errorMessage) {
+      await logEvent({
+        type: "ai_alert_delivery",
+        alertId: alert.alertId,
+        alertType: alert.type,
+        source: alert.source,
+        title: alert.title,
+        delivered,
+        reason: reason || null,
+        error: errorMessage ? String(errorMessage).slice(0, 240) : null,
+        timestamp: now().toISOString(),
+      });
+    }
+
     const topic = env.NTFY_TOPIC;
     const token = env.NTFY_TOKEN;
     if (!topic || !token) {
+      await recordDelivery(false, "ntfy_not_configured");
       return { ok: false, stored: true, delivered: false, reason: "ntfy_not_configured", alert };
     }
 
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(topic)) {
+      await recordDelivery(false, "invalid_ntfy_topic");
       return { ok: false, stored: true, delivered: false, reason: "invalid_ntfy_topic", alert };
     }
 
@@ -99,6 +116,7 @@ function createAlertService({ logEvent, httpClient = axios, env = process.env, n
       baseUrl = new URL(env.NTFY_BASE_URL || "https://ntfy.sh");
       if (baseUrl.protocol !== "https:") throw new Error("HTTPS is required");
     } catch (_) {
+      await recordDelivery(false, "invalid_ntfy_base_url");
       return { ok: false, stored: true, delivered: false, reason: "invalid_ntfy_base_url", alert };
     }
 
@@ -128,26 +146,10 @@ function createAlertService({ logEvent, httpClient = axios, env = process.env, n
           },
         },
       );
-      await logEvent({
-        type: "ai_alert_delivery",
-        alertId: alert.alertId,
-        alertType: alert.type,
-        source: alert.source,
-        title: alert.title,
-        delivered: true,
-        timestamp: now().toISOString(),
-      });
+      await recordDelivery(true);
       return { ok: true, stored: true, delivered: true, alert };
     } catch (error) {
-      await logEvent({
-        type: "ai_alert_delivery",
-        alertType: alert.type,
-        source: alert.source,
-        title: alert.title,
-        delivered: false,
-        error: String(error && error.message || "ntfy delivery failed").slice(0, 240),
-        timestamp: now().toISOString(),
-      });
+      await recordDelivery(false, "ntfy_delivery_failed", error && error.message);
       return { ok: false, stored: true, delivered: false, reason: "ntfy_delivery_failed", alert };
     }
   }
