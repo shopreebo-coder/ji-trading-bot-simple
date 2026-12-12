@@ -297,7 +297,7 @@ const alertService = createAlertService({ logEvent });
 function hasValidAlertToken(req) {
   const expected = process.env.ALERT_INGEST_TOKEN || "";
   const header = req.get("authorization") || "";
-  const supplied = header.match(/^Bearer\\s+(.+)$/i)?.[1] || "";
+  const supplied = header.match(/^Bearer\s+(.+)$/i)?.[1] || "";
   if (expected.length < 32 || !supplied) return false;
   const expectedBytes = Buffer.from(expected);
   const suppliedBytes = Buffer.from(supplied);
