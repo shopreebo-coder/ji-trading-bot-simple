@@ -1,0 +1,26 @@
+name: FOREX AI ALERT tests
+
+on:
+  push:
+    branches:
+      - feature/forex-ai-alert-ntfy
+    paths:
+      - "telemetry/alerts.js"
+      - "telemetry/tests/alerts.test.js"
+      - ".github/workflows/forex-ai-alert-tests.yml"
+  pull_request:
+    paths:
+      - "telemetry/alerts.js"
+      - "telemetry/tests/alerts.test.js"
+      - ".github/workflows/forex-ai-alert-tests.yml"
+
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run alert tests
+        run: node --test telemetry/tests/alerts.test.js
