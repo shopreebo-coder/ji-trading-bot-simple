@@ -1,5 +1,6 @@
 "use strict";
 
+const { randomUUID } = require("crypto");
 const axios = require("axios");
 
 const ALERT_TYPES = Object.freeze([
@@ -48,6 +49,7 @@ function normalizeAlert(input, now) {
     throw error;
   }
   return {
+    alertId: randomUUID(),
     type,
     timestamp: now().toISOString(),
     source: requiredText(input.source, "source", 80),
@@ -128,6 +130,7 @@ function createAlertService({ logEvent, httpClient = axios, env = process.env, n
       );
       await logEvent({
         type: "ai_alert_delivery",
+        alertId: alert.alertId,
         alertType: alert.type,
         source: alert.source,
         title: alert.title,
