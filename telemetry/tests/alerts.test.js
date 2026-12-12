@@ -22,8 +22,8 @@ test("normalizes supported alert types and approval requirement", () => {
 });
 
 test("rejects invalid types and missing required fields", () => {
-  assert.throws(() => normalizeAlert({ ...sample, type: "TRADE" }), { code: "INVALID_ALERT" });
-  assert.throws(() => normalizeAlert({ ...sample, title: "" }), { code: "INVALID_ALERT" });
+  assert.throws(() => normalizeAlert({ ...sample, type: "TRADE" }, () => new Date()), { code: "INVALID_ALERT" });
+  assert.throws(() => normalizeAlert({ ...sample, title: "" }, () => new Date()), { code: "INVALID_ALERT" });
 });
 
 test("stores alert and sends authenticated ntfy request with severity priority", async () => {
