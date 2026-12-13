@@ -6,7 +6,13 @@ on:
       - feature/forex-ai-alert-ntfy
     paths:
       - "telemetry/alerts.js"
+      - "telemetry/alert-producers.js"
+      - "telemetry/tests/alert-producers.test.js"
+      - "index.js"
       - "telemetry/tests/alerts.test.js"
+      - "telemetry/alert-producers.js"
+      - "telemetry/tests/alert-producers.test.js"
+      - "index.js"
       - ".github/workflows/forex-ai-alert-tests.yml"
   pull_request:
     paths:
@@ -23,6 +29,6 @@ jobs:
         with:
           node-version: 22
       - name: Check server and alert syntax
-        run: node --check telemetry/server.js && node --check telemetry/alerts.js
+        run: node --check telemetry/server.js && node --check telemetry/alerts.js && node --check telemetry/alert-producers.js && node --check index.js
       - name: Run alert tests
-        run: node --test telemetry/tests/alerts.test.js
+        run: node --test telemetry/tests/alerts.test.js telemetry/tests/alert-producers.test.js
