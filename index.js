@@ -17,12 +17,30 @@ const cooperativeManager = new CooperativeManager();
 // Telemetry — loaded with fallback so bot works even without better-sqlite3
 let logEvent = () => {};
 let telemetryDb = null;
+let telemetryEmitter = null;
 try {
   const telemetry = require("./telemetry");
   logEvent = telemetry.logEvent;
   telemetryDb = telemetry.db;
+  telemetryEmitter = telemetry.emitter;
 } catch (e) {
   console.error("[TELEMETRY] Not loaded:", e.message);
+}
+
+// FOREX AI ALERT producers run in the Live Bot process because its in-memory
+// telemetry emitter is not shared with the supervisor process. They are enabled
+// only after ntfy credentials are configured; handlers are detached from trading.
+if (telemetryEmitter && process.env.NTFY_TOPIC && process.env.NTFY_TOKEN) {
+  try {
+    const { createAlertService } = require("./telemetry/alerts");
+    const { createAlertProducer } = require("./telemetry/alert-producers");
+    const alertService = createAlertService({ logEvent });
+    const alertProducer = createAlertProducer({ sendAlert: alertService.sendAlert });
+    telemetryEmitter.on("event", (event) => alertProducer.handleEvent(event));
+    console.log("[FOREX AI ALERT] Live Bot telemetry producers enabled (observe-only).");
+  } catch (error) {
+    console.error("[FOREX AI ALERT] Producer initialization skipped:", error.message);
+  }
 }
 
 const exitEngineX = new ExitEngineX({ db: telemetryDb, logEvent });
