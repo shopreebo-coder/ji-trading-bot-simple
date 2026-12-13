@@ -7,17 +7,19 @@ on:
     paths:
       - "telemetry/alerts.js"
       - "telemetry/alert-producers.js"
-      - "telemetry/tests/alert-producers.test.js"
-      - "index.js"
       - "telemetry/tests/alerts.test.js"
-      - "telemetry/alert-producers.js"
       - "telemetry/tests/alert-producers.test.js"
       - "index.js"
+      - "telemetry/server.js"
       - ".github/workflows/forex-ai-alert-tests.yml"
   pull_request:
     paths:
       - "telemetry/alerts.js"
+      - "telemetry/alert-producers.js"
       - "telemetry/tests/alerts.test.js"
+      - "telemetry/tests/alert-producers.test.js"
+      - "index.js"
+      - "telemetry/server.js"
       - ".github/workflows/forex-ai-alert-tests.yml"
 
 jobs:
