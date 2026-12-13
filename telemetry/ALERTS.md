@@ -48,4 +48,4 @@ Content-Type: application/json
 
 ## Scope and deployment
 
-This is an API integration endpoint for the AI Core to call. It does not yet make existing trading modules emit alerts automatically; those producers must be connected explicitly after their event contracts are reviewed. Changes in this branch are not deployed to Railway.
+This branch also connects a small allowlist of existing Live Bot telemetry events to ntfy from inside the Live Bot process. The producer is enabled only when both `NTFY_TOPIC` and `NTFY_TOKEN` are present. It currently maps `strategy_drift_alert`, `NEGATIVE_EDGE_ALERT`, `defense_mode_activated`, and `candle_fetch_error`; repeated events are cooldown-limited. Messages are deliberately summarized and do not include raw OANDA response bodies. The listener is observational and detached from trade decisions. Other AI/strategy modules are not automatically mapped. Changes in this branch are not deployed to Railway.
