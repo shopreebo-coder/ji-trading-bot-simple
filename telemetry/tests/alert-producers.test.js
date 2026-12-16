@@ -57,3 +57,22 @@ test("uses independent cooldowns for candle errors by symbol and timeframe", () 
   assert.equal(duplicate.reason, "cooldown");
   assert.equal(other.accepted, true);
 });
+test("accepts the persisted telemetry row shape emitted by telemetry/index.js", () => {
+  const alert = buildAlert({
+    id: 42,
+    ts: "2026-12-16T19:00:00.000Z",
+    botId: "BotA",
+    type: "strategy_drift_alert",
+    symbol: null,
+    data: {
+      type: "strategy_drift_alert",
+      driftPct: 24.2,
+      windowWinRate: 30,
+      allTimeWinRate: 54.2,
+      ts: "2026-12-16T19:00:00.000Z",
+      botId: "BotA",
+    },
+  });
+  assert.equal(alert.type, "WARNING");
+  assert.match(alert.cause, /24.2%/);
+});
