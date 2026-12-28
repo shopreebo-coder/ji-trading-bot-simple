@@ -6,7 +6,7 @@ const { createDecisionCommand } = require("../execution/decision-command");
 class AICoreService {
   constructor({store,model,policy={},knowledgeProvider=null}){this.store=store;this.model=model;this.policy=policy;this.knowledgeProvider=knowledgeProvider;}
   async observeMarket(raw){const market=sanitizeMarketSnapshot(raw);return this.store.appendObservation("market",market.symbol,market,stableHash(market));}
-  async observePosition(raw,marketRaw=null){const position=sanitizePosition(raw);const market=marketRaw?sanitizeMarketSnapshot(marketRaw):null;const analysis=analyzePosition(position,market);await this.store.appendObservation("position",position.tradeId,{position,analysis},stableHash({position,analysis}));return analysis;}
+  async observePosition(raw,marketRaw=null){const position=sanitizePosition(raw);const market=marketRaw?sanitizeMarketSnapshot(marketRaw):null;const analysis=analyzePosition(position);await this.store.appendObservation("position",position.tradeId,{position,analysis},stableHash({position,analysis}));return analysis;}
   async decide({market:rawMarket,position:rawPosition=null,portfolio={}}){
     const market=sanitizeMarketSnapshot(rawMarket),position=rawPosition?sanitizePosition(rawPosition):null;
     const positionAnalysis=position?analyzePosition(position,market):null;
