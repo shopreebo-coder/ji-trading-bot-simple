@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { PersistentCommandLedger } = require("../execution/persistent-command-ledger");
+const { PersistentCommandLedger } = require("../persistent-command-ledger");
 
 function fakeDb() {
   const rows = new Map();
