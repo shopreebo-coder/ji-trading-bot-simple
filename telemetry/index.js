@@ -12,6 +12,7 @@
  */
 
 const { db, DB_PATH, DATA_DIR, DATA_DIR_EXPLICIT, USE_PG } = require("./db-adapter");
+const closeLifecycle = require("./ai-core-close-lifecycle");
 const EventEmitter = require("events");
 const fs   = require("fs");
 const path = require("path");
@@ -146,4 +147,8 @@ module.exports = {
   logEvent, db, emitter, BOT_ID,
   DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG,
   getLastId, backupDatabase, getDbStats,
+  migrateTelemetryCloseLifecycle: () => closeLifecycle.migrateTelemetryCloseLifecycle(db),
+  beginCloseIntent: (args) => closeLifecycle.beginCloseIntent(db, args),
+  markCloseIntentResult: (args) => closeLifecycle.markCloseIntentResult(db, args),
+  createTelemetryCloseCommit: (options = {}) => closeLifecycle.createTelemetryCloseCommit({ db, ...options }),
 };
