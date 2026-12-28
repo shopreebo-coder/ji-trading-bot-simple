@@ -34,6 +34,11 @@ console.log("FOREX ENGINE PRO v39.1 (BALANCED MTF)");
 const API_KEY    = process.env.OANDA_API_KEY;
 const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
 
+// HARD SAFETY LOCK: new entries remain disabled until the central AI Core is
+// integrated as the sole entry authority and its signed/validated decision
+// contract is implemented. Do not change this to true as an environment toggle.
+const AI_CORE_ENTRY_AUTHORITY_READY = false;
+
 const OANDA_ENV = String(
   process.env.OANDA_ENV || process.env.OANDA_ENVIRONMENT || "practice"
 ).trim().toLowerCase();
@@ -900,15 +905,21 @@ async function getOpenTrades() {
       `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/openTrades`,
       { headers },
     );
-    return res.data.trades || [];
+    if (!Array.isArray(res.data?.trades)) {
+      throw new Error("OANDA openTrades response is missing the trades array");
+    }
+    return res.data.trades;
   } catch (err) {
-    console.log("Open trades error", err.message);
-    return [];
+    console.log("[RISK] Open trades unavailable; trading cycle must stop:", err.message);
+    return null;
   }
 }
 
 async function hasOpenTrade(symbol) {
   const trades = await getOpenTrades();
+  if (!Array.isArray(trades)) {
+    throw new Error("Cannot verify existing positions; refusing trade operation");
+  }
   return trades.some((trade) => trade.instrument === symbol);
 }
 
@@ -927,8 +938,8 @@ async function getSpread(symbol) {
     recordSpread(symbol, spreadPips);                   // TELEMETRY side effect
     return spreadPips;
   } catch (err) {
-    console.log(`Spread error ${symbol}`, err.message);
-    return 0;
+    console.log(`Spread unavailable for ${symbol}; refusing signal evaluation:`, err.message);
+    return null;
   }
 }
 
@@ -940,8 +951,8 @@ async function getBalance() {
     );
     return parseFloat(res.data.account.balance);
   } catch (err) {
-    console.log("Balance error", err.message);
-    return 100;
+    console.log("[RISK] Balance unavailable:", err.message);
+    return null;
   }
 }
 
@@ -956,8 +967,8 @@ async function getAccountInfo() {
       marginUsed: parseFloat(res.data.account.marginUsed),
     };
   } catch (err) {
-    console.log("Account info error", err.message);
-    return { balance: 100, marginUsed: 0 };
+    console.log("[RISK] Account information unavailable:", err.message);
+    return null;
   }
 }
 
@@ -970,6 +981,10 @@ function calculateUnits(balance, stopLossPips, symbol) {
 
 async function placeTrade(symbol, side, units, slPips, tpPips) {
   try {
+    if (!AI_CORE_ENTRY_AUTHORITY_READY) {
+      console.log("[SAFETY] New order blocked: central AI Core is not yet the authoritative entry controller.");
+      return false;
+    }
     if (tradeLocks[symbol]) {
       console.log(`LOCK ACTIVE -> ${symbol}`);
       return false;
@@ -1042,6 +1057,10 @@ async function closeTrade(tradeId) {
 
 async function manageTrades() {
   const trades = await getOpenTrades();
+  if (!Array.isArray(trades)) {
+    console.log("[RISK] Position management paused: OANDA open positions could not be verified. Broker-side SL/TP orders remain the fallback protection.");
+    return;
+  }
 
   for (const trade of trades) {
     try {
@@ -1705,9 +1724,30 @@ async function strategy(symbol) {
 
     // SIGNAL_DETECTED — start of evaluation lifecycle
     logEvent({ type: "signal_detected", signalId, symbol, session, hourUTC, dow: evalTime.getUTCDay() });
-    // Inform Selected Engine of this signal cycle — fire-and-forget, never awaited.
-    // Rate-limited server-side (≤1 refresh/30 s); does not block the pipeline.
-    cooperativeSignal({ signalId, symbol, session });
+
+    // Fail closed: the legacy strategy is not allowed to make entry decisions.
+    // Existing open-position protection remains active in manageTrades().
+    if (!AI_CORE_ENTRY_AUTHORITY_READY) {
+      logEvent({
+        type: "signal_filtered",
+        signalId,
+        symbol,
+        session,
+        reason: "ai_core_authority_not_integrated",
+      });
+      logEvent({
+        type: "ai_core_entry_blocked",
+        signalId,
+        symbol,
+        session,
+        reason: "central_ai_core_not_yet_authoritative",
+      });
+      console.log(`[SAFETY] ${symbol}: legacy strategy blocked; waiting for central AI Core authority.`);
+      return;
+    }
+
+    // Inform Selected Engine of this signal cycle only after the authoritative
+    // AI Core entry gate has been enabled by a completed integration.
 
     // ── COOLDOWN ──────────────────────────────────────────────────────────
     // Reduced 10→5 min: M5/M1 structure doesn't need 10-min lockout;
@@ -1774,7 +1814,12 @@ async function strategy(symbol) {
     preFilterCounters.evaluations++;                                          // TELEMETRY ONLY
 
     // ── REAL SPREAD FILTER ────────────────────────────────────────────────
-    const spread       = await getSpread(symbol);
+    const spread = await getSpread(symbol);
+    if (!Number.isFinite(spread) || spread < 0) {
+      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "spread_data_unavailable" });
+      console.log(`[RISK] ${symbol}: spread data unavailable; refusing signal evaluation.`);
+      return;
+    }
     const spreadPctile = getSpreadPercentile(symbol, spread);
 
     console.log(`${symbol} SPREAD -> ${spread.toFixed(2)} pips`);
@@ -2115,8 +2160,19 @@ async function strategy(symbol) {
     const stopLossPips   = Math.max(Math.floor((atr / pipMultiplier(symbol)) * 1.5), 8);
     const takeProfitPips = Math.floor(stopLossPips * 1.2);
 
-    const account       = await getAccountInfo();
-    const balance       = account.balance;
+    const account = await getAccountInfo();
+    if (
+      !account ||
+      !Number.isFinite(account.balance) ||
+      account.balance <= 0 ||
+      !Number.isFinite(account.marginUsed) ||
+      account.marginUsed < 0
+    ) {
+      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "account_data_unavailable" });
+      console.log("[RISK] Account data invalid or unavailable; refusing signal evaluation.");
+      return;
+    }
+    const balance = account.balance;
     const marginPercent = (account.marginUsed / account.balance) * 100;
 
     console.log(`MARGIN -> ${marginPercent.toFixed(1)}%`);
@@ -2743,6 +2799,11 @@ async function runBot() {
       }
 
       const openTrades = await getOpenTrades();
+      if (!Array.isArray(openTrades)) {
+        console.log("[RISK] OANDA open positions unavailable; skipping new signal evaluation.");
+        await sleep(10000);
+        continue;
+      }
       if (openTrades.length >= MAX_OPEN_TRADES) {
         await manageTrades();
         await checkBlockedOutcomes();        // TELEMETRY ONLY
