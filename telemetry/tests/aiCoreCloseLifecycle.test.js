@@ -52,5 +52,5 @@ test("confirmed close event is committed once and releases the trade guard", asy
   assert.equal(first.committed, true);
   assert.equal(duplicate.duplicate, true);
   assert.equal(await db.get("SELECT trade_id FROM ai_core_active_close_guards WHERE trade_id = ?", "trade-100"), null);
-  assert.equal(await db.get("SELECT COUNT(*) AS n FROM events WHERE type = 'trade_close'"), 1 .valueOf());
+  assert.equal(await db.get("SELECT COUNT(*) AS n FROM events WHERE type = 'trade_close'"), 1);
 });
