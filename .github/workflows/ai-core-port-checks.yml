@@ -1,0 +1,36 @@
+name: AI Core integration safety checks
+
+on:
+  push:
+    branches:
+      - fix/ai-core-entry-lock-2026-12-28
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "ai-core/**"
+      - "live/**"
+      - "telemetry/**"
+      - "tests/aiCoreAuthorityLock.test.js"
+      - ".github/workflows/ai-core-port-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  safety-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax-check changed integration modules
+        run: |
+          node --check index.js
+          node --check telemetry/db-adapter.js
+          node --check telemetry/ai-core-close-lifecycle.js
+          node --check telemetry/index.js
+      - name: Run authority and persistence tests
+        run: |
+          node --test tests/aiCoreAuthorityLock.test.js telemetry/tests/dbAdapterTransaction.test.js telemetry/tests/aiCoreCloseLifecycle.test.js
