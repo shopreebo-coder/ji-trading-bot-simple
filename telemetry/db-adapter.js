@@ -111,7 +111,7 @@ if (USE_PG) {
             convertedSql = toPos(sql);
             values = args;
           }
-          const isInsert = /^\\s*INSERT/i.test(sql);
+          const isInsert = /^\s*INSERT/i.test(sql);
           const hasReturning = /RETURNING/i.test(sql);
           if (isInsert && !hasReturning) convertedSql += " RETURNING id";
           const result = await client.query(convertedSql, values);
@@ -174,7 +174,7 @@ if (USE_PG) {
     async run(sql, ...args) {
       return withSqliteLock(() => {
         const statement = _db.prepare(sql);
-        if (/\\bRETURNING\\b/i.test(sql)) {
+        if (/\bRETURNING\b/i.test(sql)) {
           const rows = statement.all(...args);
           const row = rows[0] ?? null;
           return {
@@ -197,7 +197,7 @@ if (USE_PG) {
           async get(sql, ...params) { return _db.prepare(sql).get(...params) ?? null; },
           async run(sql, ...args) {
             const statement = _db.prepare(sql);
-            if (/\\bRETURNING\\b/i.test(sql)) {
+            if (/\bRETURNING\b/i.test(sql)) {
               const rows = statement.all(...args);
               const row = rows[0] ?? null;
               return {
