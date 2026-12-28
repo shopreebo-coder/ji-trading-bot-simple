@@ -173,7 +173,17 @@ if (USE_PG) {
     async get(sql, ...params) { return withSqliteLock(() => _db.prepare(sql).get(...params) ?? null); },
     async run(sql, ...args) {
       return withSqliteLock(() => {
-        const info = _db.prepare(sql).run(...args);
+        const statement = _db.prepare(sql);
+        if (/\\bRETURNING\\b/i.test(sql)) {
+          const rows = statement.all(...args);
+          const row = rows[0] ?? null;
+          return {
+            lastInsertRowid: row?.id == null ? null : Number(row.id),
+            changes: rows.length,
+            rows,
+          };
+        }
+        const info = statement.run(...args);
         return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
       });
     },
@@ -186,7 +196,17 @@ if (USE_PG) {
           async all(sql, ...params) { return _db.prepare(sql).all(...params); },
           async get(sql, ...params) { return _db.prepare(sql).get(...params) ?? null; },
           async run(sql, ...args) {
-            const info = _db.prepare(sql).run(...args);
+            const statement = _db.prepare(sql);
+            if (/\\bRETURNING\\b/i.test(sql)) {
+              const rows = statement.all(...args);
+              const row = rows[0] ?? null;
+              return {
+                lastInsertRowid: row?.id == null ? null : Number(row.id),
+                changes: rows.length,
+                rows,
+              };
+            }
+            const info = statement.run(...args);
             return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
           },
         };
