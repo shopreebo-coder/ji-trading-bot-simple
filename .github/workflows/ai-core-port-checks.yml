@@ -31,6 +31,7 @@ jobs:
           node --check telemetry/db-adapter.js
           node --check telemetry/ai-core-close-lifecycle.js
           node --check telemetry/index.js
+          node --check ai-core/execution/persistent-command-ledger.js
       - name: Run authority and persistence tests
         run: |
-          node --test tests/aiCoreAuthorityLock.test.js telemetry/tests/dbAdapterTransaction.test.js telemetry/tests/aiCoreCloseLifecycle.test.js ai-core/tests/*.test.js
+          node --test tests/aiCoreAuthorityLock.test.js telemetry/tests/dbAdapterTransaction.test.js telemetry/tests/aiCoreCloseLifecycle.test.js ai-core/tests/*.test.js ai-core/execution/tests/*.test.js
