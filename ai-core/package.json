@@ -1,0 +1,11 @@
+{
+  "name": "forex-ai-core",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Central reasoning and decision authority for FOREX ENGINE PRO",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js tests/execution/*.test.js tests/integrations/*.test.js execution/tests/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
