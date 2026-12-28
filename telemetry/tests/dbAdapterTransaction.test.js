@@ -57,3 +57,14 @@ test("unrelated SQLite writes cannot interleave with an async transaction", asyn
 test("transaction rejects a missing callback", async () => {
   await assert.rejects(db.transaction(null), /db_transaction_callback_required/);
 });
+
+test("SQLite run supports INSERT RETURNING rows inside and outside transactions", async () => {
+  const outside = await db.run("INSERT INTO tx_probe (value) VALUES (?) RETURNING id, value", "returning-outside");
+  assert.equal(outside.changes, 1);
+  assert.equal(outside.rows[0].value, "returning-outside");
+  const inside = await db.transaction(tx =>
+    tx.run("INSERT INTO tx_probe (value) VALUES (?) RETURNING id, value", "returning-inside")
+  );
+  assert.equal(inside.changes, 1);
+  assert.equal(inside.rows[0].value, "returning-inside");
+});
