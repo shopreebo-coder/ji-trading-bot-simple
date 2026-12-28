@@ -41,3 +41,33 @@ These are local unit/contract/integration tests. They are not an authenticated O
 No main-branch change, Railway variable change, Railway deployment, database migration, OANDA API request, Practice order, or Live order was performed. The current branch is an isolated integration work branch. Creating this review document is not the integration cutover.
 
 Live trading remains disabled unless the user separately approves it and the required technical gates pass.
+
+
+## Follow-up verification — 2026-12-28
+
+### AI Core candidate test run
+
+Executed from the local candidate archive with Node.js v22.16.0:
+
+```bash
+node --test ai-core/tests/*.test.js ai-core/tests/execution/*.test.js ai-core/tests/integrations/*.test.js ai-core/execution/tests/*.test.js
+```
+
+Result: **256 tests passed, 0 failed, 0 skipped**. This is the directly observed result for the listed AI Core and execution test paths. It supersedes neither the broader historical package report nor tests outside those paths.
+
+### Integration boundary discovered
+
+The candidate archive's root `index.js` is not a drop-in replacement for the current `main` file: candidate size is 63,397 bytes, while the current `main` file is 133,834 bytes. The candidate `telemetry/server.js` is also a distinct file (210,641 bytes versus 200,921 bytes on `main`). These differences require a line-by-line functional merge, not wholesale replacement. In particular, production telemetry and existing runtime functions must be preserved.
+
+### Safety / deployment status
+
+- No changes were made to `main`.
+- No Railway configuration or deployment was changed.
+- No OANDA credentials were accessed and no broker request or order was sent.
+- PostgreSQL migration/compatibility remains unverified.
+- OANDA Live authentication remains unverified.
+- Real trade execution remains disabled pending separate explicit approval and a defined loss limit.
+
+### Next integration work
+
+Merge the candidate AI Core runtime into the current host in small, reviewable file groups; retain the current telemetry/server responsibilities; then run the host-level and PostgreSQL migration tests. Do not promote the branch to production until these checks pass.
