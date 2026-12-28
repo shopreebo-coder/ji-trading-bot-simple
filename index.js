@@ -1056,6 +1056,19 @@ async function closeTrade(tradeId) {
 // ── MANAGE TRADES ─────────────────────────────────────────────────────────────
 
 async function manageTrades() {
+  // The legacy manager must not make exit or protection decisions while the
+  // central AI Core authority is not mounted and verified. Broker-side
+  // protective orders remain the only fallback until the central runtime owns
+  // this lifecycle; this gate is intentionally fail-closed.
+  if (!AI_CORE_ENTRY_AUTHORITY_READY) {
+    logEvent({
+      type: "legacy_position_management_blocked",
+      reason: "central_ai_core_not_authoritative",
+      authority: "AI_CORE_REQUIRED",
+    });
+    return;
+  }
+
   const trades = await getOpenTrades();
   if (!Array.isArray(trades)) {
     console.log("[RISK] Position management paused: OANDA open positions could not be verified. Broker-side SL/TP orders remain the fallback protection.");
