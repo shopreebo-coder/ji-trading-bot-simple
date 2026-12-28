@@ -87,6 +87,50 @@ if (USE_PG) {
       return { lastInsertRowid: result.rows[0]?.id ?? null, changes: result.rowCount };
     },
 
+    async transaction(work) {
+      if (typeof work !== "function") throw new TypeError("db_transaction_callback_required");
+      const client = await pool.connect();
+      const tx = {
+        async exec(sql) {
+          const stmts = toPgDdl(sql).split(";").map(s => s.trim()).filter(Boolean);
+          for (const stmt of stmts) await client.query(stmt);
+        },
+        async all(sql, ...params) {
+          const { rows } = await client.query(toPos(sql), params);
+          return rows;
+        },
+        async get(sql, ...params) {
+          const { rows } = await client.query(toPos(sql), params);
+          return rows[0] ?? null;
+        },
+        async run(sql, ...args) {
+          let convertedSql, values;
+          if (args.length === 1 && args[0] !== null && typeof args[0] === "object" && !Array.isArray(args[0])) {
+            [convertedSql, values] = fromNamed(sql, args[0]);
+          } else {
+            convertedSql = toPos(sql);
+            values = args;
+          }
+          const isInsert = /^\s*INSERT/i.test(sql);
+          const hasReturning = /RETURNING/i.test(sql);
+          if (isInsert && !hasReturning) convertedSql += " RETURNING id";
+          const result = await client.query(convertedSql, values);
+          return { lastInsertRowid: result.rows[0]?.id ?? null, changes: result.rowCount };
+        },
+      };
+      try {
+        await client.query("BEGIN");
+        const result = await work(tx);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch (_) {}
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
     _pool: pool,
   };
 
@@ -110,13 +154,71 @@ if (USE_PG) {
   _db.exec("PRAGMA synchronous   = NORMAL");
   _db.exec("PRAGMA cache_size     = -4000");
 
+  // Serialize public SQLite operations with async transactions. DatabaseSync
+  // shares one connection, so an unrelated write must never enter an open tx.
+  let operationTail = Promise.resolve();
+  function withSqliteLock(work) {
+    const previous = operationTail;
+    let release;
+    operationTail = new Promise(resolve => { release = resolve; });
+    return previous.then(async () => {
+      try { return await work(); }
+      finally { release(); }
+    });
+  }
+
   db = {
-    async exec(sql)           { _db.exec(sql); },
-    async all(sql, ...params) { return _db.prepare(sql).all(...params); },
-    async get(sql, ...params) { return _db.prepare(sql).get(...params) ?? null; },
-    async run(sql, ...args)   {
-      const info = _db.prepare(sql).run(...args);
-      return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
+    async exec(sql) { return withSqliteLock(() => _db.exec(sql)); },
+    async all(sql, ...params) { return withSqliteLock(() => _db.prepare(sql).all(...params)); },
+    async get(sql, ...params) { return withSqliteLock(() => _db.prepare(sql).get(...params) ?? null); },
+    async run(sql, ...args) {
+      return withSqliteLock(() => {
+        const statement = _db.prepare(sql);
+        if (/\bRETURNING\b/i.test(sql)) {
+          const rows = statement.all(...args);
+          const row = rows[0] ?? null;
+          return {
+            lastInsertRowid: row?.id == null ? null : Number(row.id),
+            changes: rows.length,
+            rows,
+          };
+        }
+        const info = statement.run(...args);
+        return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
+      });
+    },
+    async transaction(work) {
+      if (typeof work !== "function") throw new TypeError("db_transaction_callback_required");
+      return withSqliteLock(async () => {
+        _db.exec("BEGIN IMMEDIATE");
+        const tx = {
+          async exec(sql) { _db.exec(sql); },
+          async all(sql, ...params) { return _db.prepare(sql).all(...params); },
+          async get(sql, ...params) { return _db.prepare(sql).get(...params) ?? null; },
+          async run(sql, ...args) {
+            const statement = _db.prepare(sql);
+            if (/\bRETURNING\b/i.test(sql)) {
+              const rows = statement.all(...args);
+              const row = rows[0] ?? null;
+              return {
+                lastInsertRowid: row?.id == null ? null : Number(row.id),
+                changes: rows.length,
+                rows,
+              };
+            }
+            const info = statement.run(...args);
+            return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
+          },
+        };
+        try {
+          const result = await work(tx);
+          _db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          try { _db.exec("ROLLBACK"); } catch (_) {}
+          throw error;
+        }
+      });
     },
     _raw: _db,
   };
