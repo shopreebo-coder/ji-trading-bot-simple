@@ -54,3 +54,11 @@ test("confirmed close event is committed once and releases the trade guard", asy
   assert.equal(await db.get("SELECT trade_id FROM ai_core_active_close_guards WHERE trade_id = ?", "trade-100"), null);
   assert.equal(Number((await db.get("SELECT COUNT(*) AS n FROM events WHERE type = 'trade_close'"))?.n), 1);
 });
+
+test("a broker transaction id cannot be reused for a different trade", async () => {
+  const commit = lifecycle.createTelemetryCloseCommit({ db });
+  await assert.rejects(commit({
+    transactionId: "901", tradeId: "different-trade", closeKind: "FULL",
+    event: { type: "trade_close", tradeId: "different-trade", symbol: "EUR_USD" },
+  }), /identity_conflict/);
+});
