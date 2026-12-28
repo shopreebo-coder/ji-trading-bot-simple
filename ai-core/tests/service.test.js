@@ -11,7 +11,7 @@ function market() {
 test("AI Core records validated market observations before analysis", async () => {
   const observations=[];
   const store={
-    async appendObservation(...args){observations.push(args);},
+    async appendObservation(...args){observations.push(args);return {kind:args[0],entityId:args[1]};},
     async getRecentObservations(){return [];},
     async getRecentTradeExperiences(){return [];},
     async saveDecision(){}
