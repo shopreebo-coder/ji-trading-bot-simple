@@ -71,3 +71,12 @@ The candidate archive's root `index.js` is not a drop-in replacement for the cur
 ### Next integration work
 
 Merge the candidate AI Core runtime into the current host in small, reviewable file groups; retain the current telemetry/server responsibilities; then run the host-level and PostgreSQL migration tests. Do not promote the branch to production until these checks pass.
+
+
+### Telemetry suite execution — 2026-12-28
+
+Executed all 42 files under `telemetry/tests` with Node.js v22.16.0. Aggregate result: **117 passed, 35 failed, 10 skipped** (162 tests total). This is not a clean suite.
+
+The observed blockers include missing local `pg` dependency for PostgreSQL-backed test files and smoke-test assumptions requiring a PostgreSQL `DATABASE_URL` plus `USE_PG=true`. With the local SQLite fallback active, PostgreSQL-specific `information_schema` assertions also fail. Ten tests explicitly skipped because no PostgreSQL `DATABASE_URL` was supplied. No database connection or migration against the user's Railway database was attempted.
+
+This test run confirms that the telemetry/PostgreSQL integration stage is still blocked by the local test environment and must be rerun with the correct dependency set and a disposable PostgreSQL test database before it can be marked passed.
