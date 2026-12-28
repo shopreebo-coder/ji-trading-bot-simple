@@ -33,4 +33,4 @@ jobs:
           node --check telemetry/index.js
       - name: Run authority and persistence tests
         run: |
-          node --test tests/aiCoreAuthorityLock.test.js telemetry/tests/dbAdapterTransaction.test.js telemetry/tests/aiCoreCloseLifecycle.test.js
+          node --test tests/aiCoreAuthorityLock.test.js telemetry/tests/dbAdapterTransaction.test.js telemetry/tests/aiCoreCloseLifecycle.test.js ai-core/tests/*.test.js
