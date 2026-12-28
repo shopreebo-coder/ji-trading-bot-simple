@@ -1748,6 +1748,8 @@ async function strategy(symbol) {
 
     // Inform Selected Engine of this signal cycle only after the authoritative
     // AI Core entry gate has been enabled by a completed integration.
+    // This remains advisory telemetry, never the source of execution authority.
+    cooperativeSignal({ signalId, symbol, session });
 
     // ── COOLDOWN ──────────────────────────────────────────────────────────
     // Reduced 10→5 min: M5/M1 structure doesn't need 10-min lockout;
