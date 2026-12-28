@@ -34,7 +34,7 @@ class PersistentCommandLedger {
       throw new Error("validated_command_required");
     }
     const fingerprint = commandFingerprint(command);
-    await this.db.run(
+    const insertResult = await this.db.run(
       `INSERT INTO ai_core_command_ledger
         (message_id, decision_id, fingerprint, status, claimed_at, updated_at)
        VALUES (?, ?, ?, 'CLAIMED', ?, ?)
@@ -50,7 +50,7 @@ class PersistentCommandLedger {
       throw new Error("message_id_reused_with_different_command");
     }
     return {
-      claimed: row.status === "CLAIMED" && row.claimed_at === now,
+      claimed: Number(insertResult?.changes || 0) > 0,
       messageId: row.message_id,
       decisionId: row.decision_id,
       fingerprint: row.fingerprint,
