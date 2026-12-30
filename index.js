@@ -10,10 +10,20 @@ const cooperativeManager = new CooperativeManager();
 // Telemetry — loaded with fallback so bot works even without better-sqlite3
 let logEvent = () => {};
 let telemetryDb = null;
+let commitTradeClose = async () => { throw new Error("durable_close_telemetry_unavailable"); };
+let beginCloseIntent = async () => { throw new Error("durable_close_telemetry_unavailable"); };
+let markCloseIntentResult = async () => { throw new Error("durable_close_telemetry_unavailable"); };
+let ensureCloseLifecycle = async () => { throw new Error("durable_close_telemetry_unavailable"); };
+let storageBudget = { getUsage: async () => ({ status: "UNKNOWN", allowNonCriticalWrites: false }) };
 try {
   const telemetry = require("./telemetry");
   logEvent = telemetry.logEvent;
   telemetryDb = telemetry.db;
+  commitTradeClose = telemetry.commitTradeClose;
+  beginCloseIntent = telemetry.beginCloseIntent;
+  markCloseIntentResult = telemetry.markCloseIntentResult;
+  ensureCloseLifecycle = telemetry.ensureCloseLifecycle;
+  storageBudget = telemetry.storageBudget;
 } catch (e) {
   console.error("[TELEMETRY] Not loaded:", e.message);
 }
@@ -29,6 +39,71 @@ try {
   console.error("[SHADOW_GATE] Not loaded:", e.message);
 }
 
+// Durable OANDA close recovery. This runtime is read-only against OANDA history;
+// it never resubmits a close order. Startup remains fail-closed on ambiguity.
+const { createOandaCloseRecoveryRuntime } = require("./ai-core/execution/oanda-close-recovery-runtime");
+let closeRecoveryReady = false;
+let closeRecoveryRuntime = null;
+let liveBrokerPort = null;
+function getLiveBrokerPort() {
+  if (liveBrokerPort) return liveBrokerPort;
+  const { createOandaBrokerGateway } = require("./live/oanda-broker-gateway");
+  liveBrokerPort = createOandaBrokerGateway({ http: axios, baseUrl: BASE_URL, accountId: ACCOUNT_ID, apiKey: API_KEY });
+  return liveBrokerPort;
+}
+async function initializeCloseRecovery() {
+  await ensureCloseLifecycle();
+  const brokerPort = getLiveBrokerPort();
+  closeRecoveryRuntime = createOandaCloseRecoveryRuntime({
+    db: telemetryDb,
+    enabled: true,
+    logger: (event) => console.log("[CLOSE RECOVERY]", JSON.stringify(event)),
+    oanda: {
+      getTransaction: (id) => brokerPort.getTransaction(id),
+      getTransactionsSinceId: (id) => brokerPort.getTransactionsSinceId(id),
+      getOpenTrades: () => brokerPort.getOpenTrades(),
+    },
+    commitTradeClose,
+    commit: async (confirmation) => commitTradeClose(confirmation),
+    markCloseIntentConfirmed: ({ intentId, transactionId }) => markCloseIntentResult({ intentId, status: "CONFIRMED", transactionId }),
+    markCloseIntentResolved: ({ intentId, transactionId }) => markCloseIntentResult({ intentId, status: "RESOLVED", transactionId }),
+    getCloseRecoverySnapshot: async ({ limit = 100 } = {}) => {
+      const intents = await telemetryDb.all(
+        "SELECT intent_id, trade_id, status, broker_transaction_id, transaction_cursor FROM ai_core_close_intents WHERE status IN ('SUBMITTING','UNKNOWN','CONFIRMED') ORDER BY created_at ASC LIMIT ?",
+        Math.max(1, Math.min(1000, Number(limit) || 100)),
+      );
+      const unresolvedTotal = Number((await telemetryDb.get("SELECT COUNT(*) AS n FROM ai_core_close_intents WHERE status IN ('SUBMITTING','UNKNOWN','CONFIRMED')"))?.n || 0);
+      const committingReconciliations = Number((await telemetryDb.get("SELECT COUNT(*) AS n FROM ai_core_broker_reconciliation WHERE status='COMMITTING'"))?.n || 0);
+      return { intents, unresolvedTotal, committingReconciliations, truncated: unresolvedTotal > intents.length };
+    },
+  });
+  const state = await closeRecoveryRuntime.run();
+  closeRecoveryReady = state.ready === true;
+  if (!closeRecoveryReady) console.error("[CLOSE RECOVERY] New entries blocked after unresolved close; open-position management remains active", state.status, state.error || "unresolved close state");
+  else console.log("[CLOSE RECOVERY] Startup reconciliation READY");
+  return state;
+}
+
+let liveTelemetryReconciler = null;
+async function initializeLiveTelemetryReconciler() {
+  if (liveTelemetryReconciler) return liveTelemetryReconciler;
+  if (!telemetryDb || typeof logEvent !== "function") throw new Error("live_telemetry_reconciler_storage_required");
+  const { TelemetryReconciler } = require("./telemetry/managers/TelemetryReconciler");
+  const brokerPort = getLiveBrokerPort();
+  liveTelemetryReconciler = new TelemetryReconciler({
+    db: telemetryDb,
+    logEvent,
+    oanda: {
+      getClosedTrades: async (count) => brokerPort.getClosedTrades(count),
+      getTransaction: async (id) => brokerPort.getTransaction(id),
+    },
+    logger: { info: (message) => console.log(message), error: (message) => console.error(message) },
+  });
+  await liveTelemetryReconciler.start();
+  console.log("[TELEMETRY RECONCILER] Running inside Live via the shared OANDA gateway");
+  return liveTelemetryReconciler;
+}
+
 console.log("FOREX ENGINE PRO v39.1 (BALANCED MTF)");
 
 const API_KEY    = process.env.OANDA_API_KEY;
@@ -42,7 +117,7 @@ const BASE_URL =
     ? "https://api-fxtrade.oanda.com"
     : "https://api-fxpractice.oanda.com";
 
-const SYMBOLS          = process.env.SYMBOLS.split(",");
+const SYMBOLS          = (process.env.SYMBOLS || "").split(",").map(value => value.trim()).filter(Boolean);
 // DISABLED_SYMBOLS — set in Railway env to pause weak pairs without redeploy
 // e.g. DISABLED_SYMBOLS=AUD_USD,NZD_USD
 const DISABLED_SYMBOLS = (process.env.DISABLED_SYMBOLS || "").split(",").filter(Boolean);
@@ -74,11 +149,6 @@ console.log(
   ` candleTimeoutMs=${OANDA_CANDLES_TIMEOUT_MS}`,
 );
 
-const headers = {
-  Authorization: `Bearer ${API_KEY}`,
-  "Content-Type": "application/json",
-};
-
 const COOPERATIVE_URL = `http://127.0.0.1:${process.env.PORT || 3001}`;
 async function cooperativeEntry(signal) {
   try {
@@ -87,7 +157,7 @@ async function cooperativeEntry(signal) {
     const receiptEvents = SelectedAdvisor.buildLiveReceiptEvents(response.data, signal);
     for (const event of receiptEvents) Promise.resolve(logEvent(event)).catch(() => {});
     return {
-      action: response.data?.capitalGateDecision === "ALLOW" ? "ALLOW" : "ABSTAIN",
+      action: "ABSTAIN",
       decision: response.data?.decision || "ABSTAIN",
       contextId: response.data?.contextId || null,
       confidenceScore: response.data?.confidenceScore ?? null,
@@ -102,7 +172,9 @@ async function cooperativeEntry(signal) {
       knowledgeEvidence: response.data?.knowledgeEvidence || { available: false, matchCount: 0 },
       capitalGateDecision: response.data?.capitalGateDecision || "ABSTAIN",
       capitalGateReason: response.data?.capitalGateReason || "capital_gate_response_missing",
-      executionAllowed: response.data?.executionAllowed === true,
+      executionAllowed: false,
+      advisoryOnly: true,
+      authoritativeLayer: "AI_CORE",
       selectedAdvisorContext,
       selectedAdvisorRead: receiptEvents.length > 0,
       dMetaEntry: response.data?.dMetaEntry || response.data?.dMetaSuggestion || null,
@@ -120,6 +192,8 @@ async function cooperativeEntry(signal) {
       capitalGateDecision: "ABSTAIN",
       capitalGateReason: "cooperative_entry_timeout_or_failure",
       executionAllowed: false,
+      advisoryOnly: true,
+      authoritativeLayer: "AI_CORE",
       selectedAdvisorContext: null,
       selectedAdvisorRead: false,
       dMetaEntry: null,
@@ -165,8 +239,9 @@ function logControlledLiveDecision(signal = {}, cooperation = {}, liveFinalDecis
 async function cooperativeAdvisory(state) {
   try {
     const response = await axios.post(`${COOPERATIVE_URL}/api/cooperative/advisory`, state, { timeout: 1500 });
-    // Pass the actual Live Exit Engine natural action so Shadow M knows the live intent.
-    const finalAction = cooperativeManager.decideManagement(state.liveAction || "HOLD", response.data?.action);
+    // Legacy Shadow/Cooperative output is retained as telemetry only. It cannot
+    // alter the action supplied by the single central AI Core authority.
+    const suggestedAction = response.data?.action || "HOLD";
     const dMetaPosition = response.data?.dMetaPosition || response.data?.dMeta || null;
     logEvent({
       type: "d_meta_position_live_handoff",
@@ -177,12 +252,13 @@ async function cooperativeAdvisory(state) {
       action: dMetaPosition?.action || null,
       suggestion: dMetaPosition,
       liveAction: state.liveAction || "HOLD",
+      advisoryAction: suggestedAction,
       reaction: classifyDMetaReaction(dMetaPosition, state.liveAction || "HOLD"),
       receivedByLiveBot: !!dMetaPosition,
       advisoryOnly: true,
-      authoritativeLayer: "live_bot",
+      authoritativeLayer: "AI_CORE",
     });
-    return finalAction;
+    return state?.liveAction || "HOLD";
   } catch (_) {
     // Fail-safe: return what Live Engine was going to do anyway.
     return state?.liveAction || "HOLD";
@@ -565,12 +641,10 @@ async function checkBlockedOutcomes() {
     if (earlyProcessed >= 3)                      break;
 
     try {
-      const priceData = await axios.get(
-        `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-        { headers, params: { instruments: b.symbol } },
-      );
-      const ask     = parseFloat(priceData.data.prices[0].asks[0].price);
-      const bid     = parseFloat(priceData.data.prices[0].bids[0].price);
+      const price = await getLiveBrokerPort().getPrice(b.symbol);
+      const ask     = parseFloat(price.asks?.[0]?.price);
+      const bid     = parseFloat(price.bids?.[0]?.price);
+      if (!Number.isFinite(ask) || !Number.isFinite(bid) || ask < bid) throw new Error("telemetry_price_unavailable");
       const midNow  = (ask + bid) / 2;
       const pipMult = pipMultiplier(b.symbol);
       const rawMove = (midNow - b.blockPrice) / pipMult;
@@ -612,12 +686,10 @@ async function checkBlockedOutcomes() {
     if (processed >= 5) break; // cap API calls per cycle
 
     try {
-      const priceData = await axios.get(
-        `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-        { headers, params: { instruments: b.symbol } },
-      );
-      const ask     = parseFloat(priceData.data.prices[0].asks[0].price);
-      const bid     = parseFloat(priceData.data.prices[0].bids[0].price);
+      const price = await getLiveBrokerPort().getPrice(b.symbol);
+      const ask     = parseFloat(price.asks?.[0]?.price);
+      const bid     = parseFloat(price.bids?.[0]?.price);
+      if (!Number.isFinite(ask) || !Number.isFinite(bid) || ask < bid) throw new Error("telemetry_price_unavailable");
       const midNow  = (ask + bid) / 2;
       const pipMult = pipMultiplier(b.symbol);
       const rawMove = (midNow - b.blockPrice) / pipMult;
@@ -671,12 +743,10 @@ async function checkAlmostTradeOutcomes() {
     if (!at.decisionPrice)               { delete almostTradeSignals[id]; continue; }
 
     try {
-      const priceData = await axios.get(
-        `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-        { headers, params: { instruments: at.symbol } },
-      );
-      const ask    = parseFloat(priceData.data.prices[0].asks[0].price);
-      const bid    = parseFloat(priceData.data.prices[0].bids[0].price);
+      const price = await getLiveBrokerPort().getPrice(at.symbol);
+      const ask    = parseFloat(price.asks?.[0]?.price);
+      const bid    = parseFloat(price.bids?.[0]?.price);
+      if (!Number.isFinite(ask) || !Number.isFinite(bid) || ask < bid) throw new Error("telemetry_price_unavailable");
       const midNow = (ask + bid) / 2;
       const pm     = pipMultiplier(at.symbol);
 
@@ -748,83 +818,20 @@ function formatOandaResponseBody(body) {
 }
 
 async function getCandles(symbol, count = 100, granularity = MAIN_TIMEFRAME) {
-  const url = `${BASE_URL}/v3/instruments/${symbol}/candles`;
   const requestStartedAt = Date.now();
-  const requestMeta = {
-    symbol,
-    timeframe: granularity,
-    countRequested: count,
-    timeoutMs: OANDA_CANDLES_TIMEOUT_MS,
-    endpoint: url,
-  };
-
+  const requestMeta = { symbol, timeframe: granularity, countRequested: count, timeoutMs: OANDA_CANDLES_TIMEOUT_MS, brokerBoundary: "LIVE_GATEWAY" };
   try {
-    const res = await axios.get(url, {
-      headers,
-      params: { granularity, count, price: "M" },
-      timeout: OANDA_CANDLES_TIMEOUT_MS,
-    });
-
-    if (!Array.isArray(res.data?.candles)) {
-      const responseError = new Error("OANDA candles response is missing a candles array");
-      responseError.response = {
-        status: res.status,
-        data: res.data,
-      };
-      throw responseError;
-    }
-
-    const candles = res.data.candles;
+    const candles = await getLiveBrokerPort().getCandles(symbol, granularity, count);
+    if (!Array.isArray(candles)) throw new Error("OANDA candles response is missing a candles array");
     const lastTimestamp = candles[candles.length - 1]?.time || null;
     const durationMs = Date.now() - requestStartedAt;
-
-    console.log(
-      `[OANDA_CANDLES] httpStatus=${res.status}` +
-      ` symbol=${symbol}` +
-      ` timeframe=${granularity}` +
-      ` countRequested=${count}` +
-      ` candles=${candles.length}` +
-      ` lastTimestamp=${lastTimestamp || "<none>"}` +
-      ` timeoutMs=${OANDA_CANDLES_TIMEOUT_MS}` +
-      ` durationMs=${durationMs}`,
-    );
-    logEvent({
-      type: "candle_fetch_success",
-      ...requestMeta,
-      httpStatus: res.status,
-      candlesCount: candles.length,
-      lastTimestamp,
-      durationMs,
-    });
-
+    console.log(`[OANDA_CANDLES] symbol=${symbol} timeframe=${granularity} countRequested=${count} candles=${candles.length} lastTimestamp=${lastTimestamp || "<none>"} durationMs=${durationMs}`);
+    logEvent({ type: "candle_fetch_success", ...requestMeta, candlesCount: candles.length, lastTimestamp, durationMs });
     return candles;
   } catch (err) {
-    const httpStatus = err.response?.status ?? err.statusCode ?? null;
-    const responseBody = formatOandaResponseBody(err.response?.data);
-    const message = err.message || String(err);
     const durationMs = Date.now() - requestStartedAt;
-
-    console.error(
-      `[OANDA_CANDLES_ERROR] httpStatus=${httpStatus ?? "<none>"}` +
-      ` symbol=${symbol}` +
-      ` timeframe=${granularity}` +
-      ` countRequested=${count}` +
-      ` timeoutMs=${OANDA_CANDLES_TIMEOUT_MS}` +
-      ` durationMs=${durationMs}` +
-      ` message=${message}` +
-      ` responseBody=${responseBody}` +
-      ` endpoint=${url}`,
-    );
-    logEvent({
-      type: "candle_fetch_error",
-      ...requestMeta,
-      httpStatus,
-      responseBody,
-      message,
-      code: err.code || null,
-      durationMs,
-    });
-
+    console.error(`[OANDA_CANDLES_ERROR] symbol=${symbol} timeframe=${granularity} countRequested=${count} durationMs=${durationMs} message=${err.message || String(err)}`);
+    logEvent({ type: "candle_fetch_error", ...requestMeta, message: err.message || String(err), code: err.code || null, durationMs });
     throw err;
   }
 }
@@ -896,14 +903,12 @@ function bearishOrNeutralCandle(candle) {
 
 async function getOpenTrades() {
   try {
-    const res = await axios.get(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/openTrades`,
-      { headers },
-    );
-    return res.data.trades || [];
+    const trades = await getLiveBrokerPort().getOpenTrades();
+    if (!Array.isArray(trades)) throw new Error("oanda_open_trades_payload_invalid");
+    return trades;
   } catch (err) {
     console.log("Open trades error", err.message);
-    return [];
+    throw new Error("oanda_open_trades_unavailable", { cause: err });
   }
 }
 
@@ -916,1859 +921,144 @@ async function hasOpenTrade(symbol) {
 // Side effect: updates lastMidPrice[symbol] and spreadHistory — TELEMETRY ONLY
 async function getSpread(symbol) {
   try {
-    const res = await axios.get(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-      { headers, params: { instruments: symbol } },
-    );
-    const ask        = parseFloat(res.data.prices[0].asks[0].price);
-    const bid        = parseFloat(res.data.prices[0].bids[0].price);
-    lastMidPrice[symbol] = (ask + bid) / 2;            // TELEMETRY side effect
+    const price = await getLiveBrokerPort().getPrice(symbol);
+    const ask = Number(price?.asks?.[0]?.price);
+    const bid = Number(price?.bids?.[0]?.price);
+    if (!Number.isFinite(ask) || !Number.isFinite(bid) || ask <= 0 || bid <= 0 || ask < bid) throw new Error("oanda_pricing_payload_invalid");
+    lastMidPrice[symbol] = (ask + bid) / 2;
     const spreadPips = (ask - bid) / pipMultiplier(symbol);
-    recordSpread(symbol, spreadPips);                   // TELEMETRY side effect
+    if (!Number.isFinite(spreadPips) || spreadPips < 0) throw new Error("oanda_spread_invalid");
+    recordSpread(symbol, spreadPips);
     return spreadPips;
   } catch (err) {
     console.log(`Spread error ${symbol}`, err.message);
-    return 0;
+    throw new Error(`oanda_spread_unavailable_${symbol}`, { cause: err });
   }
 }
 
 async function getBalance() {
   try {
-    const res = await axios.get(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
-      { headers },
-    );
-    return parseFloat(res.data.account.balance);
+    const account = await getLiveBrokerPort().getAccount();
+    const balance = Number(account?.balance);
+    if (!Number.isFinite(balance) || balance <= 0) throw new Error("oanda_balance_payload_invalid");
+    return balance;
   } catch (err) {
     console.log("Balance error", err.message);
-    return 100;
+    throw new Error("oanda_balance_unavailable", { cause: err });
   }
 }
 
 async function getAccountInfo() {
   try {
-    const res = await axios.get(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/summary`,
-      { headers },
-    );
-    return {
-      balance:    parseFloat(res.data.account.balance),
-      marginUsed: parseFloat(res.data.account.marginUsed),
-    };
+    const account = await getLiveBrokerPort().getAccount();
+    const balance = Number(account?.balance);
+    const marginUsed = Number(account?.marginUsed);
+    if (!Number.isFinite(balance) || balance <= 0 || !Number.isFinite(marginUsed) || marginUsed < 0) throw new Error("oanda_account_summary_payload_invalid");
+    return { balance, marginUsed };
   } catch (err) {
     console.log("Account info error", err.message);
-    return { balance: 100, marginUsed: 0 };
+    throw new Error("oanda_account_info_unavailable", { cause: err });
   }
 }
 
 function calculateUnits(balance, stopLossPips, symbol) {
+  // Legacy approximation retained only for the current legacy strategy.
+  // Reject invalid inputs; never manufacture a minimum one-unit position.
+  if (!Number.isFinite(balance) || balance <= 0 ||
+      !Number.isFinite(stopLossPips) || stopLossPips <= 0 ||
+      typeof symbol !== "string" || !symbol.includes("_")) {
+    throw new Error("position_size_inputs_invalid");
+  }
   const riskAmount      = balance * RISK_PERCENT;
   const pipValuePerUnit = symbol.includes("JPY") ? 0.01 : 0.0001;
-  const units           = riskAmount / (stopLossPips * pipValuePerUnit);
-  return Math.max(Math.floor(units), 1);
+  const units           = Math.floor(riskAmount / (stopLossPips * pipValuePerUnit));
+  if (!Number.isSafeInteger(units) || units < 1) throw new Error("calculated_position_size_below_minimum");
+  return units;
 }
 
 async function placeTrade(symbol, side, units, slPips, tpPips) {
-  try {
-    if (tradeLocks[symbol]) {
-      console.log(`LOCK ACTIVE -> ${symbol}`);
-      return false;
-    }
-
-    tradeLocks[symbol] = true;
-
-    const existingTrade = await hasOpenTrade(symbol);
-    if (existingTrade) {
-      console.log(`EXISTING TRADE -> ${symbol}`);
-      tradeLocks[symbol] = false;
-      return false;
-    }
-
-    const priceData = await axios.get(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-      { headers, params: { instruments: symbol } },
-    );
-
-    const price =
-      side === "buy"
-        ? parseFloat(priceData.data.prices[0].asks[0].price)
-        : parseFloat(priceData.data.prices[0].bids[0].price);
-
-    const pipMult    = pipMultiplier(symbol);
-    const stopLoss   = side === "buy" ? price - slPips * pipMult : price + slPips * pipMult;
-    const takeProfit = side === "buy" ? price + tpPips * pipMult : price - tpPips * pipMult;
-
-    const body = {
-      order: {
-        instrument:       symbol,
-        units:            side === "buy" ? `${units}` : `-${units}`,
-        type:             "MARKET",
-        positionFill:     "DEFAULT",
-        stopLossOnFill:   { price: stopLoss.toFixed(5) },
-        takeProfitOnFill: { price: takeProfit.toFixed(5) },
-      },
-    };
-
-    await axios.post(`${BASE_URL}/v3/accounts/${ACCOUNT_ID}/orders`, body, { headers });
-
-    console.log(`Trade -> ${symbol} ${side.toUpperCase()}`);
-    cooldownMap[symbol] = Date.now();
-    console.log(`dailyTrades=${dailyTrades + 1}`);
-    dailyTrades++;
-
-    await sleep(5000);
-    return true;
-  } catch (err) {
-    console.log("Trade error", err.response?.data || err.message);
-    return false;
-  } finally {
-    tradeLocks[symbol] = false;
-  }
+  throw new Error("legacy_place_trade_disabled_ai_core_only");
 }
 
 async function closeTrade(tradeId) {
-  try {
-    await axios.put(
-      `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${tradeId}/close`,
-      {},
-      { headers },
-    );
-  } catch (err) {
-    console.log("Close trade error", err.message);
-  }
+  throw new Error("legacy_close_trade_disabled_ai_core_only");
 }
 
 // ── MANAGE TRADES ─────────────────────────────────────────────────────────────
 
 async function manageTrades() {
-  const trades = await getOpenTrades();
-
-  for (const trade of trades) {
-    try {
-      const symbol       = trade.instrument;
-      const currentUnits = parseFloat(trade.currentUnits);
-      const side         = currentUnits > 0 ? "buy" : "sell";
-      const openPrice    = parseFloat(trade.price);
-
-      const currentPriceData = await axios.get(
-        `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/pricing`,
-        { headers, params: { instruments: symbol } },
-      );
-
-      const current =
-        side === "buy"
-          ? parseFloat(currentPriceData.data.prices[0].bids[0].price)
-          : parseFloat(currentPriceData.data.prices[0].asks[0].price);
-
-      const pipMult = pipMultiplier(symbol);
-
-      let pips =
-        side === "buy"
-          ? (current - openPrice) / pipMult
-          : (openPrice - current) / pipMult;
-
-      console.log(`${symbol} -> ${pips.toFixed(2)} pips`);
-
-      const openTime    = new Date(trade.openTime).getTime();
-      const now         = Date.now();
-      const minutesOpen = (now - openTime) / 1000 / 60;
-
-      const breakEvenActive = !!tradeBreakEven[trade.id];
-
-      // ── SIGNAL ID LINKAGE — TELEMETRY ONLY ───────────────────────────────
-      if (!tradeSignalId[trade.id] && symbolSignalId[symbol]) {
-        tradeSignalId[trade.id] = symbolSignalId[symbol];
-        delete symbolSignalId[symbol];
-        if (symbolEntryMeta[symbol]) {
-          tradeEntryMeta[trade.id] = {
-            ...symbolEntryMeta[symbol],
-            dMetaEntry: dMetaEntryBySignal[tradeSignalId[trade.id]] || null,
-          };
-          delete symbolEntryMeta[symbol];
-        }
-      }
-
-      // ── ENTRY SNAPSHOT LINKAGE — FORENSICS TELEMETRY ONLY ────────────────
-      // Links entry conditions (stored at trade open) to this tradeId.
-      // Consumed by buildClosePayload → trade_forensics event at close.
-      if (!tradeEntrySnapshot[trade.id] && activeEntrySnapshot[symbol]) {
-        tradeEntrySnapshot[trade.id] = activeEntrySnapshot[symbol];
-        delete activeEntrySnapshot[symbol];
-      }
-
-      // PEAK PROFIT TRACKER
-      if (!tradePeak[trade.id] || pips > tradePeak[trade.id]) {
-        tradePeak[trade.id] = pips;
-        console.log(`${symbol} PEAK -> ${pips.toFixed(2)}`);
-      }
-
-      const peak = tradePeak[trade.id];
-
-      // ── MFE TIME SNAPSHOTS — TELEMETRY ONLY ──────────────────────────────
-      // Record peak at exactly 30 s / 60 s / 120 s after open. Set once.
-      const elapsedMs = now - openTime;
-      if (elapsedMs >= 30000  && tradeMfe30[trade.id]  === undefined) tradeMfe30[trade.id]  = parseFloat(peak.toFixed(2));
-      if (elapsedMs >= 60000  && tradeMfe60[trade.id]  === undefined) tradeMfe60[trade.id]  = parseFloat(peak.toFixed(2));
-      if (elapsedMs >= 120000 && tradeMfe120[trade.id] === undefined) tradeMfe120[trade.id] = parseFloat(peak.toFixed(2));
-
-      // ── MAE / MFE TRACKERS — TELEMETRY ONLY ──────────────────────────────
-      if (tradeMAE[trade.id] === undefined || pips < tradeMAE[trade.id]) {
-        tradeMAE[trade.id] = pips;
-      }
-      if (tradeTimeToProfit[trade.id] === undefined && pips > 0) {
-        tradeTimeToProfit[trade.id] = parseFloat(minutesOpen.toFixed(2));
-      }
-      if (tradeTimeToDd[trade.id] === undefined && pips < 0) {
-        tradeTimeToDd[trade.id] = parseFloat(minutesOpen.toFixed(2));
-      }
-
-      // ── ENTRY EFFICIENCY — TELEMETRY ONLY ────────────────────────────────
-      // Track best pip move in first 2 minutes. High = entered at good time.
-      if (minutesOpen < 2) {
-        if (tradeEntry2MinBest[trade.id] === undefined || pips > tradeEntry2MinBest[trade.id]) {
-          tradeEntry2MinBest[trade.id] = pips;
-        }
-      }
-
-      // ── TRADE QUALITY TRACKERS — TELEMETRY ONLY ──────────────────────────
-      // tradeInstantAdverse: TRUE if first-ever pip reading is already negative.
-      // tradePlusTwoPips:    TRUE once trade ever reaches +2.0 pips (not instantly adverse).
-      // Set once and never cleared until cleanupTradeState() at close.
-      if (tradeInstantAdverse[trade.id] === undefined) {
-        tradeInstantAdverse[trade.id] = pips < 0; // first tick — adverse from the start?
-      }
-      if (!tradePlusTwoPips[trade.id] && pips >= 2.0) {
-        tradePlusTwoPips[trade.id] = true;         // first time it ever hits +2p
-      }
-
-      // ── TRADE STATE SNAPSHOT — TELEMETRY ONLY ────────────────────────────
-      // Emit every 30 seconds. Enables full trade replay and management audit.
-      const snapshotAge = now - (lastSnapshotTime[trade.id] || 0);
-      if (snapshotAge >= 30000) {
-        lastSnapshotTime[trade.id] = now;
-        const currentSLPrice  = parseFloat(trade.stopLossOrder?.price || 0);
-        const slDistancePips  = currentSLPrice
-          ? parseFloat((Math.abs(current - currentSLPrice) / pipMult).toFixed(2))
-          : null;
-        logEvent({
-          type:             "trade_state_snapshot",
-          signalId:         tradeSignalId[trade.id] || null,
-          symbol,
-          side,
-          pips:             parseFloat(pips.toFixed(2)),
-          mfe:              parseFloat(peak.toFixed(2)),
-          mae:              parseFloat((tradeMAE[trade.id] ?? 0).toFixed(2)),
-          breakEven:        breakEvenActive,
-          stopLossDistance: slDistancePips,
-          minutesOpen:      parseFloat(minutesOpen.toFixed(2)),
-          session:          classifySession(new Date().getUTCHours()),
-        });
-      }
-
-      // ── LIVE EXIT ENGINE NATURAL ACTION — for Shadow M cooperation context ──
-      // Read-only evaluation of the same exit conditions used below.
-      // Nothing here changes or executes any exit — it only tells Shadow M what
-      // Live Engine would do on this tick so Shadow M can respond in context.
-      const _liveExitNatural =
-        (peak >= 2.5 && pips < peak - 1.5) ? "REQUEST_CLOSE" :  // PROFIT PROTECTION
-        (peak >= 8   && peak - pips >= 3)   ? "REQUEST_CLOSE" :  // MOMENTUM LOST
-        (pips <= -4)                         ? "REQUEST_CLOSE" :  // EARLY EXIT
-        (minutesOpen >= 6 && pips < 2)       ? "REQUEST_CLOSE" :  // TIME EXIT
-        (pips >= 2)                          ? "MOVE_BE"        :  // BREAK EVEN
-        (peak >= 2.0)                        ? "MOVE_SL"        :  // MFE FLOOR
-        (pips >= 10)                         ? "MOVE_SL"        :  // TRAILING STOP
-                                               "HOLD";
-
-      const cooperativeAction = await cooperativeAdvisory({
-        tradeId: trade.id,
-        signalId: tradeSignalId[trade.id] || null,
-        symbol,
-        side,
-        pips:         parseFloat(pips.toFixed(2)),
-        mfe:          parseFloat(peak.toFixed(2)),
-        minutesOpen:  parseFloat(minutesOpen.toFixed(2)),
-        liveAction:   _liveExitNatural,   // actual Live Exit Engine intent this tick
-      });
-      logEvent({
-        type: "cooperative_exit_processed",
-        tradeId: trade.id,
-        signalId: tradeSignalId[trade.id] || null,
-        symbol,
-        side,
-        advisoryAction: cooperativeAction,
-        liveEngineProcessed: true,
-      });
-
-      const exitEngineEntry = tradeEntrySnapshot[trade.id] || {};
-      void exitEngineX.evaluate({
-        tradeId: trade.id,
-        signalId: tradeSignalId[trade.id] || null,
-        symbol,
-        side,
-        entryTime: trade.openTime || null,
-        pips,
-        mfe: peak,
-        mae: tradeMAE[trade.id] ?? 0,
-        minutesOpen,
-        liveAction: _liveExitNatural,
-        atrPips: exitEngineEntry.atrPips ?? null,
-        spreadPips: exitEngineEntry.spread ?? null,
-        session: exitEngineEntry.session || classifySession(new Date().getUTCHours()),
-        trendBucket: exitEngineEntry.trendBucket ?? null,
-        volatilityBucket: exitEngineEntry.volatilityBucket ?? null,
-        fingerprint: exitEngineEntry.fingerprint ?? null,
-        trendStrength: exitEngineEntry.trendStrength ?? exitEngineEntry.emaDistance ?? 0,
-        entryQuality: tradeEntryMeta[trade.id]?.passCount
-          ? tradeEntryMeta[trade.id].passCount / 9
-          : null,
-        passCount: tradeEntryMeta[trade.id]?.passCount ?? null,
-      }).catch((err) => {
-        console.log(`[EXIT ENGINE X] Evaluation skipped: ${err.message}`);
-      });
-
-      // ── POST-ENTRY FAILURE DETECTION — TELEMETRY ONLY ────────────────────
-      // Fires once if trade drops >1.5 pips adverse within first 3 minutes.
-      if (minutesOpen < 3 && pips < -1.5 && !tradePostEntryLogged[trade.id]) {
-        tradePostEntryLogged[trade.id] = true;
-        const _pefMeta = tradeEntryMeta[trade.id] || {};
-        logEvent({
-          type:           "post_entry_failure",
-          signalId:       tradeSignalId[trade.id] || null,
-          tradeId:        trade.id,
-          symbol,
-          entryTime:      trade.openTime || null,
-          pips:           parseFloat(pips.toFixed(2)),
-          mfe:            parseFloat(peak.toFixed(2)),
-          mae:            parseFloat((tradeMAE[trade.id] ?? pips).toFixed(2)),
-          minutesOpen:    parseFloat(minutesOpen.toFixed(2)),
-          session:        classifySession(new Date().getUTCHours()),
-          passScore:      _pefMeta.passCount      ?? null,
-          m1TrendAtEntry: _pefMeta.m1TrendAtEntry ?? null,
-          m5TrendAtEntry: _pefMeta.m5TrendAtEntry ?? null,
-          m1CloseAtEntry: _pefMeta.m1CloseAtEntry ?? null,
-          entryGate:      _pefMeta.entryGate      ?? null,
-        });
-        console.log(`POST-ENTRY FAILURE -> ${symbol} pips=${pips.toFixed(2)} at ${minutesOpen.toFixed(1)}m`);
-      }
-
-      // ── EXIT + ENTRY EFFICIENCY BUILDER — TELEMETRY ONLY ─────────────────
-      // Called at every close point. Computes exit efficiency = pips / MFE.
-      // entryEfficiencyPips = best pip seen in first 2 min (proxy for entry timing).
-      // All fields are OBSERVABILITY ONLY — not used by any strategy condition.
-      function buildClosePayload(reason) {
-        const mfe = parseFloat(peak.toFixed(2));
-        const mae = parseFloat((tradeMAE[trade.id] ?? 0).toFixed(2));
-        const exitEfficiency = mfe > 0
-          ? parseFloat(((pips / mfe) * 100).toFixed(1))
-          : null;
-        const entryEfficiencyPips = tradeEntry2MinBest[trade.id] !== undefined
-          ? parseFloat(tradeEntry2MinBest[trade.id].toFixed(2))
-          : null;
-        const _outcome = pips < 0 ? "LOSS" : pips <= 1.0 ? "BREAKEVEN" : "WIN";
-
-        // ── TRADE QUALITY COUNTERS UPDATE — TELEMETRY ONLY ──────────────────
-        qualityCounters.total++;
-        if (tradePlusTwoPips[trade.id])    qualityCounters.reachedPlusTwo++;
-        if (tradeInstantAdverse[trade.id]) qualityCounters.instantAdverse++;
-
-        // ── HARD vs RELAXED PERFORMANCE — TELEMETRY ONLY ────────────────────
-        const entryGate = tradeEntryMeta[trade.id]?.entryGate || null;
-        if (entryGate === "HARD" || entryGate === "RELAXED") {
-          const gateStats = gatePerformanceCounters[entryGate];
-          gateStats.total++;
-          if (_outcome === "WIN")  gateStats.wins++;
-          if (_outcome === "LOSS") gateStats.losses++;
-          gateStats.totalPips += pips;
-          gateStats.totalMFE  += mfe;
-          gateStats.totalMAE  += mae;
-        }
-
-        // ── TRADE FORENSICS — TELEMETRY ONLY ────────────────────────────────
-        // Emits trade_forensics linking entry conditions with exit outcome.
-        // Enables statistical winner vs loser comparison in telemetry DB.
-        // Spread operator adds fullSnapshot fields (spread, ATR, EMA dist, etc.)
-        // recorded at entry time — different from current close-time values.
-        if (tradeEntrySnapshot[trade.id]) {
-          logEvent({
-            type:             "trade_forensics",
-            signalId:         tradeSignalId[trade.id] || null,
-            symbol,
-            side,
-            reason,
-            outcome:          _outcome,
-            pips:             parseFloat(pips.toFixed(2)),
-            mfe,
-            mae,
-            mfeMaeRatio:      Math.abs(mae) > 0 ? parseFloat((mfe / Math.abs(mae)).toFixed(2)) : null,
-            reachedPlusTwo:   tradePlusTwoPips[trade.id]    || false,
-            instantAdverse:   tradeInstantAdverse[trade.id] || false,
-            timeToProfit:     tradeTimeToProfit[trade.id]   ?? null,
-            timeToDd:         tradeTimeToDd[trade.id]       ?? null,
-            entryEff2min:     tradeEntry2MinBest[trade.id]  ?? null,
-            minutesOpen:      parseFloat(minutesOpen.toFixed(2)),
-            closeSession:     classifySession(new Date().getUTCHours()),
-            ...tradeEntrySnapshot[trade.id],  // entry-time: spread, ATR, EMA, session, fingerprint, etc.
-          });
-        }
-        const dMetaEntry = tradeEntryMeta[trade.id]?.dMetaEntry || null;
-        if (dMetaEntry) {
-          logEvent({
-            type: "d_meta_outcome",
-            signalId: tradeSignalId[trade.id] || null,
-            tradeId: trade.id,
-            symbol,
-            side,
-            dMetaSuggestion: dMetaEntry,
-            outcome: _outcome,
-            profitPips: parseFloat(pips.toFixed(2)),
-            mfe,
-            mae,
-            durationMinutes: parseFloat(minutesOpen.toFixed(2)),
-            advisoryOnly: true,
-            authoritativeLayer: "live_bot",
-          });
-        }
-
-        return {
-          type:                 "trade_close",
-          signalId:             tradeSignalId[trade.id] || null,
-          symbol,
-          profitPips:           pips,
-          peak,
-          duration:             minutesOpen,
-          reason,
-          outcome:              _outcome,
-          mfe,
-          mae,
-          timeToProfit:         tradeTimeToProfit[trade.id] ?? null,
-          timeToDd:             tradeTimeToDd[trade.id]     ?? null,
-          beTime:               tradeBeTime[trade.id]       ?? null,
-          // EXIT EFFICIENCY — TELEMETRY ONLY
-          exitEfficiency,
-          retainedProfitPercent: exitEfficiency,
-          // ENTRY EFFICIENCY — TELEMETRY ONLY
-          entryEfficiencyPips,
-          dMetaSuggestion: tradeEntryMeta[trade.id]?.dMetaEntry || null,
-          // QUALITY — TELEMETRY ONLY
-          reachedPlusTwo:       tradePlusTwoPips[trade.id]    || false,
-          instantAdverse:       tradeInstantAdverse[trade.id] || false,
-          // MFE TIME SNAPSHOTS — TELEMETRY ONLY
-          mfe30:               tradeMfe30[trade.id]  ?? null,
-          mfe60:               tradeMfe60[trade.id]  ?? null,
-          mfe120:              tradeMfe120[trade.id] ?? null,
-          // MFE CAPTURE METRICS — TELEMETRY ONLY
-          mfeCapturedPct:      mfe > 0 ? parseFloat(((pips / mfe) * 100).toFixed(1)) : null,
-          profitGivenBackPips: mfe > 0 ? parseFloat((mfe - pips).toFixed(2))         : null,
-          // SESSION — TELEMETRY ONLY
-          session:              classifySession(new Date().getUTCHours()),
-          // EXIT FLOOR PROTECTION — TELEMETRY ONLY (v39.4)
-          // exit_floor_triggered: true when floor was the exit mechanism (software or OANDA floor SL)
-          // protected_profit:     floor pip level locked in (MAX(0, MFE×0.50))
-          // saved_loss:           floor_profit − MIN(0, MAE) — pips secured vs worst excursion
-          exit_floor_triggered:  !!tradeFloorTriggered[trade.id] ||
-            (tradeFloorLevel[trade.id] != null && pips <= (tradeFloorLevel[trade.id] ?? 0) + 0.3),
-          protected_profit:      tradeFloorLevel[trade.id] ?? null,
-          saved_loss:            tradeFloorLevel[trade.id] != null &&
-            (!!tradeFloorTriggered[trade.id] || pips <= (tradeFloorLevel[trade.id] ?? 0) + 0.3)
-              ? parseFloat(((tradeFloorLevel[trade.id] ?? 0) - Math.min(0, tradeMAE[trade.id] ?? 0)).toFixed(2))
-              : null,
-        };
-      }
-
-      function notifyExitEngineXClose(reason) {
-        void exitEngineX.onTradeClose({
-          tradeId: trade.id,
-          signalId: tradeSignalId[trade.id] || null,
-          symbol,
-          side,
-          actualExitPips: pips,
-          mfe: peak,
-          mae: tradeMAE[trade.id] ?? 0,
-          minutesOpen,
-          liveAction: _liveExitNatural,
-          reason,
-        }).catch((err) => {
-          console.log(`[EXIT ENGINE X] Close evaluation skipped: ${err.message}`);
-        });
-      }
-
-      function cleanupTradeState() {
-        delete tradePeak[trade.id];
-        delete tradeBreakEven[trade.id];
-        delete tradeTrailingActivated[trade.id];
-        delete tradeMAE[trade.id];
-        delete tradeTimeToProfit[trade.id];
-        delete tradeTimeToDd[trade.id];
-        delete tradeBeTime[trade.id];
-        delete tradePostEntryLogged[trade.id];
-        delete tradeSignalId[trade.id];
-        delete tradeEntry2MinBest[trade.id];
-        delete lastSnapshotTime[trade.id];
-        delete tradePlusTwoPips[trade.id];     // quality tracker
-        delete tradeInstantAdverse[trade.id];  // quality tracker
-        delete tradeEntrySnapshot[trade.id];   // forensics snapshot
-        delete tradeMfe30[trade.id];           // MFE time snapshots
-        delete tradeMfe60[trade.id];
-        delete tradeMfe120[trade.id];
-        delete tradeFloorLevel[trade.id];      // v39.4 floor protection
-        delete tradeFloorTriggered[trade.id];  // v39.4 floor protection
-      }
-
-      // ── PROFIT PROTECTION ─────────────────────────────────────────────────
-      // Sprint 8: activation threshold lowered 4 → 2.5 (capital defense)
-      if (peak >= 2.5 && pips < peak - 1.5) {
-        const reason = "PROFIT PROTECTION";
-        console.log(
-          `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
-        );
-
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        cleanupTradeState();
-        cooldownMap[symbol] = Date.now();
-        continue;
-      }
-
-      // ── MOMENTUM EXIT ─────────────────────────────────────────────────────
-      if (peak >= 8 && peak - pips >= 3) {
-        const reason = "MOMENTUM LOST";
-        console.log(
-          `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
-        );
-
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        cleanupTradeState();
-        cooldownMap[symbol] = Date.now();
-        continue;
-      }
-
-      // ── BREAK EVEN — triggers at +2 pips, moves SL to +0.5 pip above entry ─
-      // Sprint 8: activation threshold lowered 3 → 2 (SL offset unchanged)
-      if (pips >= 2 || cooperativeAction === "MOVE_BE") {
-        const breakEven =
-          side === "buy"
-            ? openPrice + 0.5 * pipMult
-            : openPrice - 0.5 * pipMult;
-
-        const currentSL = parseFloat(trade.stopLossOrder?.price || 0);
-        const targetBE  = parseFloat(breakEven.toFixed(5));
-
-        const shouldMoveBE =
-          side === "buy"
-            ? currentSL < targetBE
-            : currentSL > targetBE || currentSL === 0;
-
-        if (shouldMoveBE) {
-          await axios.put(
-            `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${trade.id}/orders`,
-            { stopLoss: { price: targetBE.toFixed(5) } },
-            { headers },
-          );
-
-          if (!tradeBeTime[trade.id]) {
-            tradeBeTime[trade.id] = parseFloat(minutesOpen.toFixed(2));
-          }
-          tradeBreakEven[trade.id] = true;
-          console.log(`${symbol} BREAK EVEN ON`);
-          logEvent({
-            type:     "break_even",
-            signalId: tradeSignalId[trade.id] || null,
-            symbol,
-            pips,
-            session:  classifySession(new Date().getUTCHours()),
-          });
-        }
-      }
-
-      // ── TRAILING STOP ─────────────────────────────────────────────────────
-      const trailingWasActivated = !!tradeTrailingActivated[trade.id];
-      const trailingBlockedByAge =
-        !trailingWasActivated &&
-        elapsedMs < TRAILING_MIN_AGE_SECONDS * 1000;
-      const trailingBlockedByProfit =
-        !trailingWasActivated &&
-        !trailingBlockedByAge &&
-        pips < TRAILING_MIN_PROFIT_PIPS;
-
-      if (trailingBlockedByAge) {
-        trailingTelemetryCounters.trailingBlockedAge++;
-      } else if (trailingBlockedByProfit) {
-        trailingTelemetryCounters.trailingBlockedProfit++;
-      }
-
-      const trailingEligible =
-        trailingWasActivated ||
-        (
-          elapsedMs >= TRAILING_MIN_AGE_SECONDS * 1000 &&
-          pips >= TRAILING_MIN_PROFIT_PIPS
-        );
-      if (trailingEligible) {
-        const trailingDistance = 6;
-        const newSL =
-          side === "buy"
-            ? current - (trailingDistance + TRAILING_SL_BUFFER_PIPS) * pipMult
-            : current + (trailingDistance + TRAILING_SL_BUFFER_PIPS) * pipMult;
-
-        const currentSL = parseFloat(trade.stopLossOrder?.price || 0);
-        const improvementPips = currentSL === 0
-          ? Infinity
-          : side === "buy"
-            ? (newSL - currentSL) / pipMult
-            : (currentSL - newSL) / pipMult;
-        const shouldMoveSL =
-          improvementPips >= TRAILING_MIN_SL_IMPROVEMENT_PIPS;
-
-        if (shouldMoveSL) {
-          await axios.put(
-            `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${trade.id}/orders`,
-            { stopLoss: { price: newSL.toFixed(5) } },
-            { headers },
-          );
-          if (!trailingWasActivated) {
-            trailingTelemetryCounters.trailingActivated++;
-          }
-          trailingTelemetryCounters.trailingMoved++;
-          tradeTrailingActivated[trade.id] = true;
-          console.log(`Trailing SL -> ${symbol}`);
-        } else {
-          trailingTelemetryCounters.trailingBlockedImprovement++;
-        }
-      }
-
-      // ── MFE FLOOR PROTECTION (v39.4; Sprint 8: 35% → 50%) ────────────────
-      // PURPOSE: once MFE >= 2.0p, trade MUST NOT finish as full loss.
-      // FLOOR:   protected_profit = MAX(0, MFE × 0.50)
-      //   MFE 2.0 → 1.0p floor
-      //   MFE 4.0 → 2.0p floor
-      //   MFE 6.0 → 3.0p floor
-      // MECHANISM: move OANDA SL to floor price on every tick (ratchets up as MFE grows).
-      //   OANDA closes at floor SL when price reverses to it.
-      //   Software safety-net exit if price gaps below floor between ticks.
-      // DOES NOT MODIFY: initial SL, initial TP, entry logic, EMA, filters, risk, sizing.
-      if (peak >= 1.5 || cooperativeAction === "MOVE_SL") {
-        const floorProfit = parseFloat((Math.max(0, peak * 0.50)).toFixed(4));
-        const floorPrice  = side === "buy"
-          ? parseFloat((openPrice + floorProfit * pipMult).toFixed(5))
-          : parseFloat((openPrice - floorProfit * pipMult).toFixed(5));
-
-        const currentSL     = parseFloat(trade.stopLossOrder?.price || 0);
-        const floorIsBetter = currentSL > 0 && (
-          side === "buy" ? floorPrice > currentSL : floorPrice < currentSL
-        );
-
-        if (floorIsBetter) {
-          try {
-            await axios.put(
-              `${BASE_URL}/v3/accounts/${ACCOUNT_ID}/trades/${trade.id}/orders`,
-              { stopLoss: { price: floorPrice.toFixed(5) } },
-              { headers },
-            );
-            tradeFloorLevel[trade.id] = floorProfit;
-            console.log(`${symbol} MFE FLOOR SET peak=${peak.toFixed(2)}p floor=${floorProfit.toFixed(2)}p`);
-            logEvent({
-              type:        "mfe_floor_set",
-              symbol,
-              signalId:    tradeSignalId[trade.id] || null,
-              side,
-              mfe:         parseFloat(peak.toFixed(2)),
-              floorProfit: floorProfit,
-              session:     classifySession(new Date().getUTCHours()),
-            });
-          } catch (_floorErr) {
-            console.log(`${symbol} MFE floor SL update skipped: ${_floorErr.message}`);
-          }
-        }
-
-        // Safety-net SOFTWARE EXIT — handles gap scenario where price jumps below
-        // floor between ticks before OANDA's floor SL can fire.
-        // Only fires when pips has already dropped 0.2p below the floor level.
-        if (pips < floorProfit - 0.2) {
-          tradeFloorTriggered[trade.id] = true;
-          const reason = "EXIT_FLOOR_TRIGGERED";
-          console.log(
-            `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nfloor=${floorProfit.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
-          );
-          if (pips > 0) stats.wins++;
-          else          stats.losses++;
-          stats.totalTrades++;
-          stats.totalPeakPips    += peak;
-          stats.totalDurationMin += minutesOpen;
-          logEvent(buildClosePayload(reason));
-          recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-          notifyExitEngineXClose(reason);
-          await closeTrade(trade.id);
-          cleanupTradeState();
-          cooldownMap[symbol] = Date.now();
-          continue;
-        }
-      }
-
-      // ── EARLY EXIT ────────────────────────────────────────────────────────
-      if (pips <= -4) {
-        const reason = "EARLY EXIT";
-        console.log(
-          `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
-        );
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: false, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        stats.losses++;
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        cleanupTradeState();
-        cooldownMap[symbol] = Date.now();
-        continue;
-      }
-
-      // ── MAX TIME EXIT ─────────────────────────────────────────────────────
-      // Sprint 8: time limit shortened 10 → 6 min; closes only when profit < +2 pips
-      if (minutesOpen >= 6 && pips < 2) {
-        const reason = "TIME EXIT";
-        console.log(
-          `EXIT ${symbol}\nreason=${reason}\nprofit=${pips.toFixed(2)}\npeak=${peak.toFixed(2)}\nminutes=${minutesOpen.toFixed(1)}\nbreakEven=${breakEvenActive}`,
-        );
-
-        const timeExitEntry = tradeEntrySnapshot[trade.id] || {};
-        const timeExitMeta  = tradeEntryMeta[trade.id] || {};
-        logEvent({
-          type:             "time_exit_telemetry",
-          signalId:         tradeSignalId[trade.id] || null,
-          tradeId:          trade.id,
-          symbol,
-          side,
-          atrPips:          timeExitEntry.atrPips ?? null,
-          trendBucket:      timeExitEntry.trendBucket ?? null,
-          volatilityBucket: timeExitEntry.volatilityBucket ?? null,
-          entryGate:        timeExitMeta.entryGate ?? null,
-          passCount:        timeExitMeta.passCount ?? null,
-          mfe:              parseFloat(peak.toFixed(2)),
-          mae:              parseFloat((tradeMAE[trade.id] ?? 0).toFixed(2)),
-          session:          timeExitEntry.session || classifySession(new Date().getUTCHours()),
-        });
-
-        logEvent(buildClosePayload(reason));
-        recordClosedTrade({ win: pips > 1.0, pips, mfe: peak, mae: tradeMAE[trade.id] ?? 0, duration: minutesOpen });
-        notifyExitEngineXClose(reason);
-
-        await closeTrade(trade.id);
-        stats.totalTrades++;
-        stats.totalPeakPips    += peak;
-        stats.totalDurationMin += minutesOpen;
-
-        if (pips > 0) stats.wins++;
-        else stats.losses++;
-
-        cleanupTradeState();
-        cooldownMap[symbol] = Date.now();
-      }
-    } catch (err) {
-      console.log("Manage trade error", err.message);
-    }
-  }
+  throw new Error("legacy_trade_management_disabled_ai_core_only");
 }
 
 // ── STRATEGY ──────────────────────────────────────────────────────────────────
 
 async function strategy(symbol) {
-  try {
-    // ── SIGNAL LIFECYCLE: generate signalId for this evaluation cycle ─────
-    // All telemetry events from this strategy() call share this ID.
-    // TELEMETRY ONLY — strategy logic never reads or branches on signalId.
-    const signalId = crypto.randomUUID();
-    const evalTime = new Date();
-    const hourUTC  = evalTime.getUTCHours();
-    const session  = classifySession(hourUTC);
-
-    // SIGNAL_DETECTED — start of evaluation lifecycle
-    logEvent({ type: "signal_detected", signalId, symbol, session, hourUTC, dow: evalTime.getUTCDay() });
-    // Inform Selected Engine of this signal cycle — fire-and-forget, never awaited.
-    // Rate-limited server-side (≤1 refresh/30 s); does not block the pipeline.
-    cooperativeSignal({ signalId, symbol, session });
-
-    // ── COOLDOWN ──────────────────────────────────────────────────────────
-    // Reduced 10→5 min: M5/M1 structure doesn't need 10-min lockout;
-    // 5 min still prevents re-entry on same candle cluster. TELEMETRY BENEFIT:
-    // more trade samples per session. RISK IMPACT: minimal — all other filters intact.
-    const cooldown = 5 * 60 * 1000;
-    if (cooldownMap[symbol] && Date.now() - cooldownMap[symbol] <= cooldown) {
-      console.log(`Cooldown -> ${symbol}`);
-      blockCounters.cooldown_block++;                                         // TELEMETRY ONLY
-      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "cooldown_block" });
-      logEvent({ type: "cooldown_block", signalId, symbol, session, lastDirection: lastTradeDirection[symbol] || null }); // TELEMETRY ONLY
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "cooldown_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-          direction: lastTradeDirection[symbol] || null,             // TELEMETRY ONLY — directionCorrect in blocked_outcome
-        };
-      }
-      return;
-    }
-
-    // ── OPEN TRADE CHECK ─────────────────────────────────────────────────
-    const existingTrade = await hasOpenTrade(symbol);
-    if (existingTrade) {
-      blockCounters.open_trade_block = (blockCounters.open_trade_block || 0) + 1;
-      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "open_trade_block" });
-      logEvent({ type: "open_trade_block", signalId, symbol, session });
-      return;
-    }
-
-    // ── CORRELATION FILTER ────────────────────────────────────────────────
-    const CORRELATED = {
-      EUR_USD: ["GBP_USD"],
-      GBP_USD: ["EUR_USD"],
-      AUD_USD: ["NZD_USD"],
-      NZD_USD: ["AUD_USD"],
-    };
-
-    const openTrades = await getOpenTrades();
-    for (const trade of openTrades) {
-      if (CORRELATED[symbol]?.includes(trade.instrument)) {
-        console.log(`CORRELATION BLOCK -> ${symbol}`);
-        blockCounters.correlation_block++;                                    // TELEMETRY ONLY
-        logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "correlation_block" });
-        logEvent({ type: "correlation_block", signalId, symbol, session });
-        if (lastMidPrice[symbol]) {
-          blockedSignals[signalId] = {
-            signalId, symbol, blockType: "correlation_block",
-            blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-          };
-        }
-        return;
-      }
-    }
-
-    // ── DISABLED SYMBOLS — controlled via env var, no redeploy needed ─────
-    if (DISABLED_SYMBOLS.includes(symbol)) {
-      console.log(`DISABLED BLOCK -> ${symbol}`);
-      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "symbol_disabled_block" });
-      logEvent({ type: "symbol_disabled_block", signalId, symbol, session });
-      return;
-    }
-
-    preFilterCounters.evaluations++;                                          // TELEMETRY ONLY
-
-    // ── REAL SPREAD FILTER ────────────────────────────────────────────────
-    const spread       = await getSpread(symbol);
-    const spreadPctile = getSpreadPercentile(symbol, spread);
-
-    console.log(`${symbol} SPREAD -> ${spread.toFixed(2)} pips`);
-
-    // CALIBRATION v1: spread 1.5→2.0 — was blocking on mildly elevated spreads
-    // that still offered positive expected value. 2.0 is still tight vs retail norms.
-    if (spread > 2.0) {
-      console.log(`SPREAD BLOCK -> ${symbol} (${spread.toFixed(2)}p > 2.0 limit)`);
-      blockCounters.spread_block++;                                           // TELEMETRY ONLY
-      logEvent({ type: "signal_filtered", signalId, symbol, session, reason: "spread_block", spread, spreadPercentile: spreadPctile });
-      logEvent({ type: "spread_block", signalId, symbol, session, spread, spreadPercentile: spreadPctile });
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "spread_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-        };
-      }
-      return;
-    }
-
-    preFilterCounters.spread_pass++;                                          // TELEMETRY ONLY
-
-    // ── M5 ANALYSIS ───────────────────────────────────────────────────────
-    const candles = await getCandles(symbol, 100, MAIN_TIMEFRAME);
-    if (candles.length < 60) {
-      logEvent({ type: "candle_block", signalId, symbol, session, reason: "m5_insufficient", count: candles.length });
-      return;
-    }
-
-    const closes     = candles.map((c) => parseFloat(c.mid.c));
-    const emaFast    = ema(closes, 20);
-    const emaSlow    = ema(closes, 50);
-    const lastClose  = closes[closes.length - 1];
-    const lastFast   = emaFast[emaFast.length - 1];
-    const lastSlow   = emaSlow[emaSlow.length - 1];
-    const lastCandle = candles[candles.length - 1];
-
-    // ATR
-    const atr = calculateATR(candles);
-
-    // EMA DISTANCE
-    const emaDistance = Math.abs(lastFast - lastSlow) / pipMultiplier(symbol);
-
-    // CANDLE STRENGTH
-    const candleStrength = candleBodySize(lastCandle) / atr;
-
-    // ── REGIME BUCKETS — TELEMETRY ONLY ──────────────────────────────────
-    const atrPips  = atr / pipMultiplier(symbol);
-    const volBkt   = volatilityBucket(atrPips);
-    const trendBkt = trendBucket(emaDistance);
-    const spreadBkt = spreadBucketLabel(spread);
-    const comprBkt  = compressionBucket(candleStrength);
-
-    // ── M1 CONFIRMATION — fetched before exhaustion so Shadow A/B/C can observe ─
-    // Shadow must evaluate every signal that has valid M5+M1 data. Moving M1 fetch
-    // here (before exhaustion/edge filters) allows shadowGate() to receive complete
-    // condition maps for ALL non-trivially-blocked signals. This is advisory-only
-    // and NEVER changes entry, risk, sizing, SL/TP, exit, or broker decisions.
-    const m1Candles = await getCandles(symbol, 50, ENTRY_TIMEFRAME);
-    if (m1Candles.length < 30) {
-      logEvent({ type: "candle_block", signalId, symbol, session, reason: "m1_insufficient", count: m1Candles.length });
-      return;
-    }
-    const m1Closes     = m1Candles.map((c) => parseFloat(c.mid.c));
-    const m1Fast       = ema(m1Closes, 9);
-    const m1Slow       = ema(m1Closes, 21);
-    const m1LastFast   = m1Fast[m1Fast.length - 1];
-    const m1LastSlow   = m1Slow[m1Slow.length - 1];
-    const m1LastCandle = m1Candles[m1Candles.length - 1];
-    const m1PrevCandle = m1Candles[m1Candles.length - 2];
-    const m1Bullish    = bullishCandle(m1LastCandle);
-    const m1Bearish    = bearishCandle(m1LastCandle);
-    const m1LastClose  = m1Closes[m1Closes.length - 1];
-    // ENTRY DISTANCE — distance from current M1 close to EMA9
-    const entryDistance = Math.abs(m1LastClose - m1LastFast) / pipMultiplier(symbol);
-
-    // ── CONDITION MAPS + SHADOW GATE — evaluated before entry-quality filters ──
-    // CALIBRATION v2: candle conditions use bullishOrNeutralCandle for M5 last bar
-    // and M1 prev bar. M1 CURRENT candle stays strict. Trend conditions stay strict.
-    const _T = (v) => v ? "✓" : "✗";
-    const _m5b = {
-      trend:    lastFast > lastSlow,
-      close:    lastClose > lastFast,
-      candle:   bullishOrNeutralCandle(lastCandle),     // v2: doji M5 bar ok in confirmed trend
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-    };
-    const _m1b = {
-      trend:  m1LastFast > m1LastSlow,
-      candle: m1Bullish,                                 // strict: current M1 candle must be green
-      prev:   bullishOrNeutralCandle(m1PrevCandle),      // v2: doji prev bar ok
-      close:  m1LastClose > m1LastFast,
-    };
-    const _m5s = {
-      trend:    lastFast < lastSlow,
-      close:    lastClose < lastFast,
-      candle:   bearishOrNeutralCandle(lastCandle),     // v2: doji M5 bar ok in confirmed trend
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-    };
-    const _m1s = {
-      trend:  m1LastFast < m1LastSlow,
-      candle: m1Bearish,                                 // strict: current M1 candle must be red
-      prev:   bearishOrNeutralCandle(m1PrevCandle),      // v2: doji prev bar ok
-      close:  m1LastClose < m1LastFast,
-    };
-
-    // ── GATE v3 — Project Snowball ────────────────────────────────────────────
-    // SOFT (scored + logged, cannot veto): m5trend, m1trend, m1close.
-    // HARD gate (6 conditions): m5close, m5candle, ema, strength + m1candle, m1prev.
-    // RELAXED gate: passScore >= 6 AND anchor trio (ema + strength + candle) all TRUE.
-    const _buyPassScore  = [_m5b.trend,_m5b.close,_m5b.candle,_m5b.ema,_m5b.strength,_m1b.trend,_m1b.candle,_m1b.prev,_m1b.close].filter(Boolean).length;
-    const _sellPassScore = [_m5s.trend,_m5s.close,_m5s.candle,_m5s.ema,_m5s.strength,_m1s.trend,_m1s.candle,_m1s.prev,_m1s.close].filter(Boolean).length;
-    const _buyHard   = _m5b.close && _m5b.candle && _m5b.ema && _m5b.strength && _m1b.candle && _m1b.prev;
-    const _sellHard  = _m5s.close && _m5s.candle && _m5s.ema && _m5s.strength && _m1s.candle && _m1s.prev;
-    const _buyRelaxed  = _buyPassScore  >= 6 && _m5b.ema && _m5b.strength && _m5b.candle;
-    const _sellRelaxed = _sellPassScore >= 6 && _m5s.ema && _m5s.strength && _m5s.candle;
-    const _buyAll  = _buyHard  || _buyRelaxed;
-    const _sellAll = _sellHard || _sellRelaxed;
-
-    // ── WEAK RELAXED FILTER (v39.4b) — TELEMETRY + REJECT ────────────────────
-    const _weakRelaxedBuyReject  = !_buyHard  && _buyRelaxed  && !_m5b.trend && !_m1b.trend;
-    const _weakRelaxedSellReject = !_sellHard && _sellRelaxed && !_m5s.trend && !_m1s.trend;
-
-    const _buyCondMap = {
-      trend:    _m5b.trend,
-      m5close:  _m5b.close,
-      candle:   _m5b.candle,
-      ema:      _m5b.ema,
-      strength: _m5b.strength,
-      m1trend:  _m1b.trend,
-      m1candle: _m1b.candle,
-      m1prev:   _m1b.prev,
-      m1close:  _m1b.close,
-    };
-    const _sellCondMap = {
-      trend:    _m5s.trend,
-      m5close:  _m5s.close,
-      candle:   _m5s.candle,
-      ema:      _m5s.ema,
-      strength: _m5s.strength,
-      m1trend:  _m1s.trend,
-      m1candle: _m1s.candle,
-      m1prev:   _m1s.prev,
-      m1close:  _m1s.close,
-    };
-    const _buyPassCount = Object.values(_buyCondMap).filter(Boolean).length;
-    const _sellPassCount = Object.values(_sellCondMap).filter(Boolean).length;
-
-    const _buyFirstFail  = Object.entries({ ..._m5b, ..._m1b }).find(([, v]) => !v)?.[0] || null;
-    const _sellFirstFail = Object.entries({ ..._m5s, ..._m1s }).find(([, v]) => !v)?.[0] || null;
-    const _direction     = _buyAll ? "BUY" : _sellAll ? "SELL" : "NONE";
-
-    // ── SHADOW ADVISORY — evaluated here for every M5+M1 valid signal ─────────
-    // shadowGate() is called BEFORE exhaustion/edge/pullback filters so A/B/C
-    // observe the full opportunity distribution, not only the tiny subset that
-    // survives all quality guards. This is the fix for the architectural gap where
-    // shadow_gate_eval=0 because every signal was blocked before this point.
-    // Advisory is pure observation: NEVER changes any Live entry/exit/risk decision.
-    const _shadowSide = _buyAll ? "buy" : _sellAll ? "sell"
-      : _buyPassScore >= _sellPassScore ? "buy" : "sell";
-    const _shadowConditionMap = _shadowSide === "buy" ? _buyCondMap : _sellCondMap;
-    const _shadowPassCount = _shadowSide === "buy" ? _buyPassScore : _sellPassScore;
-    const _shadowHard = _shadowSide === "buy" ? _buyHard : _sellHard;
-    const _shadowGate = await shadowGate({
-      signalId, symbol, session, side: _shadowSide,
-      conditionMap: _shadowConditionMap,
-      passCount: _shadowPassCount,
-      entryGate: _shadowHard ? "HARD" : "RELAXED",
-      spread, atrPips, emaDistance, candleStrength,
-    });
-    // Notify Selected Advisor for signals that are about to be blocked by a
-    // quality filter. Fire-and-forget — NEVER awaited — NEVER affects Live flow.
-    const _shadowCoopSignal = () => {
-      if (_shadowGate.advisory) {
-        cooperativeSignal({
-          signalId, symbol, session, side: _shadowSide,
-          conditionMap: _shadowConditionMap,
-          passCount: _shadowPassCount,
-          entryGate: _shadowHard ? "HARD" : "RELAXED",
-          spread, atrPips, emaDistance, candleStrength,
-          volatilityBucket: volBkt,
-          shadowAdvisory: _shadowGate.advisory,
-        });
-      }
-    };
-
-    // ── ENTRY EXHAUSTION BLOCK — STRATEGY CHANGE (approved: stabilization) ─
-    const priceStretchPips = Math.abs(lastClose - lastFast) / pipMultiplier(symbol);
-    // CALIBRATION v3.1: Regime-aware exhaustion — hotfix recalibration.
-    // STRONG_TREND (emaDistance ≥ 5p): multiplier 1.35  (limit ≈ 1.485 — essentially never fires)
-    // MEDIUM/WEAK TREND (emaDistance < 5p): multiplier 0.90  (limit ≈ 0.99 body/ATR)
-    const exhaustionMultiplier   = trendBkt === "STRONG_TREND" ? 1.35 : 0.90;
-    const candleExhaustionLimit  = parseFloat((1.10 * exhaustionMultiplier).toFixed(3));
-    const stretchExhaustionLimit = parseFloat((1.10 * exhaustionMultiplier).toFixed(3));
-
-    if (candleStrength > candleExhaustionLimit) {
-      console.log(`EXHAUSTION BLOCK -> ${symbol} reason=candle_overexpanded expansion=${candleStrength.toFixed(2)} (limit=${candleExhaustionLimit} regime=${trendBkt} mult=${exhaustionMultiplier})`);
-      blockCounters.exhaustion_block++;                                       // TELEMETRY ONLY
-      logEvent({
-        type: "signal_filtered", signalId, symbol, session,
-        reason: "exhaustion_block", subReason: "candle_overexpanded",
-      });
-      logEvent({
-        type:                 "exhaustion_block",
-        signalId, symbol, session,
-        reason:               "candle_overexpanded",
-        expansionRatio:       parseFloat(candleStrength.toFixed(3)),
-        candleExhaustionLimit,
-        exhaustionMultiplier,
-        priceStretchPips:     parseFloat(priceStretchPips.toFixed(2)),
-        atrPips:              parseFloat(atrPips.toFixed(2)),
-        volatilityBucket:     volBkt,
-        trendBucket:          trendBkt,
-      });
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "exhaustion_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-          trendDir: lastFast > lastSlow ? "up" : "down",   // for 3-min recovery check
-        };
-      }
-      _shadowCoopSignal(); // advisory-only, fire-and-forget, never blocks Live
-      return;
-    }
-
-    if (priceStretchPips > atrPips * stretchExhaustionLimit) {
-      console.log(`EXHAUSTION BLOCK -> ${symbol} reason=price_overextended stretch=${priceStretchPips.toFixed(2)} atr=${atrPips.toFixed(2)} (limit=${stretchExhaustionLimit}×ATR regime=${trendBkt})`);
-      blockCounters.exhaustion_block++;                                       // TELEMETRY ONLY
-      logEvent({
-        type: "signal_filtered", signalId, symbol, session,
-        reason: "exhaustion_block", subReason: "price_overextended",
-      });
-      logEvent({
-        type:                 "exhaustion_block",
-        signalId, symbol, session,
-        reason:               "price_overextended",
-        expansionRatio:       parseFloat(candleStrength.toFixed(3)),
-        stretchExhaustionLimit,
-        exhaustionMultiplier,
-        priceStretchPips:     parseFloat(priceStretchPips.toFixed(2)),
-        atrPips:              parseFloat(atrPips.toFixed(2)),
-        volatilityBucket:     volBkt,
-        trendBucket:          trendBkt,
-      });
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "exhaustion_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-          trendDir: lastFast > lastSlow ? "up" : "down",   // for 3-min recovery check
-        };
-      }
-      _shadowCoopSignal(); // advisory-only, fire-and-forget, never blocks Live
-      return;
-    }
-    preFilterCounters.exhaustion_pass++;                                      // TELEMETRY ONLY
-
-    // ── MINIMUM EDGE FILTER — STRATEGY CHANGE (approved: stabilization) ───
-    const expectedCapturePips = atrPips * 0.30;
-    const edgeRatio           = expectedCapturePips / spread;
-    // CALIBRATION v3: edge ratio 1.5→1.15
-    if (edgeRatio < 1.15) {
-      console.log(`SPREAD_EDGE BLOCK -> ${symbol} edge=${edgeRatio.toFixed(2)} expected=${expectedCapturePips.toFixed(2)}p spread=${spread.toFixed(2)}p (limit 1.15)`);
-      blockCounters.spread_edge_block++;                                      // TELEMETRY ONLY
-      logEvent({
-        type: "signal_filtered", signalId, symbol, session,
-        reason: "spread_edge_block", edgeRatio: parseFloat(edgeRatio.toFixed(2)),
-      });
-      logEvent({
-        type:                "spread_edge_block",
-        signalId, symbol, session,
-        edgeRatio:           parseFloat(edgeRatio.toFixed(2)),
-        expectedCapturePips: parseFloat(expectedCapturePips.toFixed(2)),
-        atrPips:             parseFloat(atrPips.toFixed(2)),
-        spread,
-        spreadPercentile:    spreadPctile,
-        volatilityBucket:    volBkt,
-      });
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "spread_edge_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-        };
-      }
-      _shadowCoopSignal(); // advisory-only, fire-and-forget, never blocks Live
-      return;
-    }
-    preFilterCounters.spread_edge_pass++;                                     // TELEMETRY ONLY
-
-    // ── MARKET REGIME SNAPSHOT — TELEMETRY ONLY ───────────────────────────
-    logEvent({
-      type:              "market_regime",
-      signalId,
-      symbol,
-      hour:              hourUTC,
-      dow:               evalTime.getUTCDay(),
-      session,
-      atr:               parseFloat(atrPips.toFixed(2)),
-      spread,
-      spreadPercentile:  spreadPctile,
-      emaDistance:       parseFloat(emaDistance.toFixed(2)),
-      trendStrength:     parseFloat(emaDistance.toFixed(2)),
-      candleStrength:    parseFloat(candleStrength.toFixed(3)),
-      volatilityBucket:  volBkt,
-      trendBucket:       trendBkt,
-      spreadBucket:      spreadBkt,
-      compressionBucket: comprBkt,
-    });
-
-    // ── PULLBACK BLOCK ────────────────────────────────────────────────────
-    // CALIBRATION v1: pullback window 1.0→1.5 pip
-    console.log(`${symbol} ENTRY DISTANCE -> ${entryDistance.toFixed(2)} pips`);
-    if (entryDistance > 1.5) {
-      console.log(`PULLBACK BLOCK -> ${symbol} distance=${entryDistance.toFixed(2)} (limit 1.5p)`);
-      blockCounters.pullback_block++;                                         // TELEMETRY ONLY
-      logEvent({
-        type: "signal_filtered", signalId, symbol, session,
-        reason: "pullback_block", entryDistance,
-      });
-      logEvent({
-        type: "pullback_block",
-        signalId, symbol, session,
-        entryDistance,
-        volatilityBucket: volBkt,
-        spreadPercentile: spreadPctile,
-      });
-      if (lastMidPrice[symbol]) {
-        blockedSignals[signalId] = {
-          signalId, symbol, blockType: "pullback_block",
-          blockTime: Date.now(), blockPrice: lastMidPrice[symbol],
-        };
-      }
-      _shadowCoopSignal(); // advisory-only, fire-and-forget, never blocks Live
-      return;
-    }
-
-    // ── RISK ──────────────────────────────────────────────────────────────
-    const stopLossPips   = Math.max(Math.floor((atr / pipMultiplier(symbol)) * 1.5), 8);
-    const takeProfitPips = Math.floor(stopLossPips * 1.2);
-
-    const account       = await getAccountInfo();
-    const balance       = account.balance;
-    const marginPercent = (account.marginUsed / account.balance) * 100;
-
-    console.log(`MARGIN -> ${marginPercent.toFixed(1)}%`);
-
-    if (marginPercent > 50) {
-      console.log("MARGIN PROTECTION ACTIVE");
-      blockCounters.margin_block++;                                           // TELEMETRY ONLY
-      logEvent({ type: "margin_block", signalId, symbol, session, marginPercent });
-      return;
-    }
-
-    // SAFETY CAP — 500 units max for small account
-    const units = Math.min(calculateUnits(balance, stopLossPips, symbol), 500);
-
-    preFilterCounters.gate_reached++;                                         // TELEMETRY ONLY
-
-    // ── STEP 1: ENTRY PIPELINE TRACE — TELEMETRY ONLY ────────────────────────
-    // Full per-condition visibility. Fires after ALL pre-filters pass.
-    // ENTRY_DECISION: ALLOW fires before placeTrade. During Knowledge bootstrap,
-    // only the unchanged Live baseline may collect real outcomes while the
-    // Capital Gate remains ABSTAIN; BLOCK and every other ABSTAIN still stop.
-
-    // STEP 2: Condition-gate failure counters — TELEMETRY ONLY
-    if (!_buyAll) {
-      for (const [k, v] of Object.entries(_m5b)) {
-        if (!v) conditionBlockCounters["buy_m5_" + k] = (conditionBlockCounters["buy_m5_" + k] || 0) + 1;
-      }
-      for (const [k, v] of Object.entries(_m1b)) {
-        if (!v) conditionBlockCounters["buy_m1_" + k] = (conditionBlockCounters["buy_m1_" + k] || 0) + 1;
-      }
-    }
-    if (!_sellAll) {
-      for (const [k, v] of Object.entries(_m5s)) {
-        if (!v) conditionBlockCounters["sell_m5_" + k] = (conditionBlockCounters["sell_m5_" + k] || 0) + 1;
-      }
-      for (const [k, v] of Object.entries(_m1s)) {
-        if (!v) conditionBlockCounters["sell_m1_" + k] = (conditionBlockCounters["sell_m1_" + k] || 0) + 1;
-      }
-    }
-
-    // GATE_PASS_RATE counters — TELEMETRY ONLY
-    gatePassCounters.total++;
-    if (_m5b.trend    || _m5s.trend)    gatePassCounters.m5_trend++;
-    if (_m5b.candle   || _m5s.candle)   gatePassCounters.m5_candle++;
-    if (_m5b.close    || _m5s.close)    gatePassCounters.m5_close++;
-    if (_m5b.ema)                        gatePassCounters.m5_ema++;
-    if (_m5b.strength)                   gatePassCounters.m5_strength++;
-    if (_m1b.trend    || _m1s.trend)    gatePassCounters.m1_trend++;
-    if (_m1b.candle   || _m1s.candle)   gatePassCounters.m1_candle++;
-    if (_m1b.prev     || _m1s.prev)     gatePassCounters.m1_prev++;
-    if (_m1b.close    || _m1s.close)    gatePassCounters.m1_close++;
-    if (_buyAll       || _sellAll)       gatePassCounters.any_signal++;
-
-    console.log(`\n===== ENTRY PIPELINE: ${symbol} [${session}] =====`);
-    console.log(`  ATR: ${atrPips.toFixed(1)}p  Spread: ${spread.toFixed(2)}p  EMA-dist: ${emaDistance.toFixed(1)}p  Candle-str: ${candleStrength.toFixed(2)}  Entry-dist: ${entryDistance.toFixed(2)}p`);
-    console.log(`  M5-BUY : trend${_T(_m5b.trend)} close${_T(_m5b.close)} candle${_T(_m5b.candle)} ema${_T(_m5b.ema)} str${_T(_m5b.strength)}  | M1-BUY : trend${_T(_m1b.trend)} candle${_T(_m1b.candle)} prev${_T(_m1b.prev)} close${_T(_m1b.close)}`);
-    console.log(`  M5-SELL: trend${_T(_m5s.trend)} close${_T(_m5s.close)} candle${_T(_m5s.candle)} ema${_T(_m5s.ema)} str${_T(_m5s.strength)}  | M1-SELL: trend${_T(_m1s.trend)} candle${_T(_m1s.candle)} prev${_T(_m1s.prev)} close${_T(_m1s.close)}`);
-    if (_buyAll) {
-      console.log(`  ENTRY_DECISION: ALLOW BUY`);
-    } else if (_sellAll) {
-      console.log(`  ENTRY_DECISION: ALLOW SELL`);
-    } else {
-      const _buyReject  = _buyFirstFail  ? `buy→${_buyFirstFail}`  : "";
-      const _sellReject = _sellFirstFail ? `sell→${_sellFirstFail}` : "";
-      console.log(`  ENTRY_DECISION: BLOCK  first-fail: ${[_buyReject,_sellReject].filter(Boolean).join(" | ")}`);
-      // Log gate block to telemetry DB — shows patterns that pass ALL filters but miss gate
-      logEvent({
-        type:          "entry_blocked_at_gate",
-        signalId,      symbol, session,
-        direction:     _direction,
-        buyFirstFail:  _buyFirstFail,
-        sellFirstFail: _sellFirstFail,
-        m5Buy:  _m5b,  m1Buy:  _m1b,
-        m5Sell: _m5s,  m1Sell: _m1s,
-        spread, atrPips: parseFloat(atrPips.toFixed(2)),
-        emaDistance: parseFloat(emaDistance.toFixed(2)),
-        candleStrength: parseFloat(candleStrength.toFixed(3)),
-        entryDistance:  parseFloat(entryDistance.toFixed(2)),
-        session,
-      });
-    }
-    console.log(`===============================================`);
-
-    // BUY CHECK — log structured decision (conditions match gate v2)
-    logEvent({
-      type: "buy_check",
-      signalId, symbol, session,
-      trend:    lastFast > lastSlow,
-      candle:   bullishOrNeutralCandle(lastCandle),   // v2
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-      m5close:  lastClose > lastFast,               // TELEMETRY ONLY — m5 close above fast EMA
-      m1trend:  m1LastFast > m1LastSlow,
-      m1candle: m1Bullish,
-      m1prev:   bullishOrNeutralCandle(m1PrevCandle), // v2
-      m1close:  m1LastClose > m1LastFast,
-      entryDistance, emaDistance, candleStrength, spread,
-      volatilityBucket: volBkt, trendBucket: trendBkt,
-      spreadBucket: spreadBkt, compressionBucket: comprBkt,
-    });
-
-    // SELL CHECK — log structured decision (conditions match gate v2)
-    logEvent({
-      type: "sell_check",
-      signalId, symbol, session,
-      trend:    lastFast < lastSlow,
-      candle:   bearishOrNeutralCandle(lastCandle),   // v2
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-      m5close:  lastClose < lastFast,               // TELEMETRY ONLY — m5 close below fast EMA
-      m1trend:  m1LastFast < m1LastSlow,
-      m1candle: m1Bearish,
-      m1prev:   bearishOrNeutralCandle(m1PrevCandle), // v2
-      m1close:  m1LastClose < m1LastFast,
-      entryDistance, emaDistance, candleStrength, spread,
-      volatilityBucket: volBkt, trendBucket: trendBkt,
-      spreadBucket: spreadBkt, compressionBucket: comprBkt,
-    });
-
-    // DECISION FINGERPRINT — 6-char hash (T=true, F=false per condition)
-    const _buyFp = {
-      trend:    lastFast > lastSlow,
-      candle:   bullishOrNeutralCandle(lastCandle),   // v2
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-      m1trend:  m1LastFast > m1LastSlow,
-      m1prev:   bullishOrNeutralCandle(m1PrevCandle), // v2
-    };
-    const _sellFp = {
-      trend:    lastFast < lastSlow,
-      candle:   bearishOrNeutralCandle(lastCandle),   // v2
-      ema:      emaDistance > 1.8,
-      strength: candleStrength > MIN_STRENGTH,
-      m1trend:  m1LastFast < m1LastSlow,
-      m1prev:   bearishOrNeutralCandle(m1PrevCandle), // v2
-    };
-    const _fpHash = (fp) => Object.values(fp).map((v) => (v ? "T" : "F")).join("");
-
-    // ── SHADOW ADVISORY — reuse pre-computed result ───────────────────────────
-    // For signals that passed all pre-filters but miss the final BUY/SELL gate,
-    // notify Selected Advisor (already called for exhaustion/edge/pullback blocked).
-    if (!_buyAll && !_sellAll && _shadowGate.advisory) {
-      cooperativeSignal({
-        signalId, symbol, session, side: _shadowSide,
-        conditionMap: _shadowConditionMap,
-        passCount: _shadowPassCount,
-        entryGate: _shadowHard ? "HARD" : "RELAXED",
-        spread, atrPips, emaDistance, candleStrength,
-        volatilityBucket: volBkt,
-        shadowAdvisory: _shadowGate.advisory,
-      });
-    }
-
-    // ── FULL MARKET SNAPSHOT — attached to trade_open. TELEMETRY ONLY ─────
-    const fullSnapshot = {
-      spread,
-      atrPips:           parseFloat(atrPips.toFixed(2)),
-      emaDistance:       parseFloat(emaDistance.toFixed(2)),
-      candleStrength:    parseFloat(candleStrength.toFixed(3)),
-      entryDistance:     parseFloat(entryDistance.toFixed(2)),
-      hourUTC,
-      session,
-      dow:               evalTime.getUTCDay(),
-      trendStrength:     parseFloat(emaDistance.toFixed(2)),
-      spreadPercentile:  spreadPctile,
-      volatilityBucket:  volBkt,
-      trendBucket:       trendBkt,
-      spreadBucket:      spreadBkt,
-      compressionBucket: comprBkt,
-    };
-
-    // ── DEFENSE MODE GATE — TEMPORARY CAPITAL PROTECTION ─────────────────
-    // SAFE / TEMPORARY DEFENSE — activates ONLY after 3 consecutive losses.
-    // In defense mode: requires emaDistance > 2.5p (vs normal 1.8p).
-    // Resets immediately on next win. Has zero effect in normal (non-defensive) operation.
-    // Does NOT increment any block counter. Does NOT affect exits, SL, TP, or position size.
-    if (defensiveMode && emaDistance <= 2.5) {
-      console.log(`[DEFENSE MODE] ${symbol} emaDistance=${emaDistance.toFixed(1)}p < 2.5 required (${consecutiveLosses} consec. losses) — skipping`);
-      logEvent({ type: "defense_mode_skip", signalId, symbol, session, emaDistance: parseFloat(emaDistance.toFixed(2)), consecutiveLosses });
-      return;
-    }
-
-    // ── ALMOST TRADE FORENSICS — TELEMETRY ONLY ──────────────────────────
-    // Evaluate all 9 gate conditions individually for each direction.
-    // If 4-8 pass but NOT all 9 (trade not placed) → store for 15-min price check.
-    // Answers: which failing condition is blocking future winners?
-    // ZERO strategy impact. NEVER read by any entry/exit/risk logic.
-    {
-      for (const [dir, m5c, m1c, didTrade] of [
-        ["buy",  _m5b, _m1b, _buyAll],
-        ["sell", _m5s, _m1s, _sellAll],
-      ]) {
-        if (didTrade) continue; // full gate passed → trade placed below → not an "almost"
-        const allConds = {
-          m5trend:  m5c.trend,
-          m5close:  m5c.close,
-          m5candle: m5c.candle,
-          ema:      m5c.ema,
-          strength: m5c.strength,
-          m1trend:  m1c.trend,
-          m1candle: m1c.candle,
-          m1prev:   m1c.prev,
-          m1close:  m1c.close,
-        };
-        const failed    = Object.entries(allConds).filter(([, v]) => !v).map(([k]) => k);
-        const passCount = 9 - failed.length;
-        if (passCount < 4) continue; // not close enough to be interesting
-        const atId = `${signalId}_${dir}`;
-        almostTradeSignals[atId] = {
-          atId, signalId, symbol, direction: dir,
-          passCount, failedConditions: failed,
-          decisionTime:    Date.now(),
-          decisionPrice:   lastMidPrice[symbol] || null,
-          session,
-          emaDistance:     parseFloat(emaDistance.toFixed(2)),
-          candleStrength:  parseFloat(candleStrength.toFixed(3)),
-          spread,
-          trendBucket:     trendBkt,
-          volatilityBucket: volBkt,
-          entryDistance:   parseFloat(entryDistance.toFixed(2)),
-        };
-        logEvent({
-          type:             "almost_trade",
-          atId,
-          signalId, symbol, direction: dir, session,
-          passCount,
-          failedConditions: failed,
-          emaDistance:      parseFloat(emaDistance.toFixed(2)),
-          candleStrength:   parseFloat(candleStrength.toFixed(3)),
-          spread,
-          trendBucket:      trendBkt,
-          volatilityBucket: volBkt,
-          entryDistance:    parseFloat(entryDistance.toFixed(2)),
-          priceAtDecision:  lastMidPrice[symbol] || null,
-        });
-        console.log(`ALMOST_TRADE ${dir.toUpperCase()} -> ${symbol} passCount=${passCount}/9 failed=[${failed.join(",")}]`);
-      }
-    }
-
-    // ── WEAK RELAXED REJECTION LOG + OUTCOME QUEUE (v39.4b) ─────────────────
-    // Fires when _weakRelaxedBuyReject / _weakRelaxedSellReject is true.
-    // Increments counter, logs weak_relaxed_no_trend event, queues 15-min outcome.
-    // Outcome check reuses almostTradeSignals + checkAlmostTradeOutcomes — no new code.
-    if (_weakRelaxedBuyReject) {
-      preFilterCounters.weak_relaxed_no_trend_rejected++;
-      console.log(`[WEAK_RELAXED_REJECT] BUY ${symbol} passScore=${_buyPassScore}/9 RELAXED+m5trend=F+m1trend=F → weak_relaxed_no_trend`);
-      const _wrAtId = `${signalId}_weakbuy`;
-      logEvent({
-        type:             "weak_relaxed_no_trend",
-        signalId, symbol, session,
-        side:             "buy",
-        passScore:        _buyPassScore,
-        ...fullSnapshot,
-      });
-      almostTradeSignals[_wrAtId] = {
-        atId:             _wrAtId,
-        signalId,
-        symbol,
-        direction:        "buy",
-        passCount:        _buyPassScore,
-        failedConditions: ["weak_relaxed_no_trend"],
-        decisionTime:     Date.now(),
-        decisionPrice:    lastMidPrice[symbol] || null,
-        session,
-        emaDistance:      parseFloat(emaDistance.toFixed(2)),
-        candleStrength:   parseFloat(candleStrength.toFixed(3)),
-        spread,
-        trendBucket:      trendBkt,
-        volatilityBucket: volBkt,
-        entryDistance:    parseFloat(entryDistance.toFixed(2)),
-      };
-    }
-    if (_weakRelaxedSellReject) {
-      preFilterCounters.weak_relaxed_no_trend_rejected++;
-      console.log(`[WEAK_RELAXED_REJECT] SELL ${symbol} passScore=${_sellPassScore}/9 RELAXED+m5trend=F+m1trend=F → weak_relaxed_no_trend`);
-      const _wrAtId = `${signalId}_weaksell`;
-      logEvent({
-        type:             "weak_relaxed_no_trend",
-        signalId, symbol, session,
-        side:             "sell",
-        passScore:        _sellPassScore,
-        ...fullSnapshot,
-      });
-      almostTradeSignals[_wrAtId] = {
-        atId:             _wrAtId,
-        signalId,
-        symbol,
-        direction:        "sell",
-        passCount:        _sellPassScore,
-        failedConditions: ["weak_relaxed_no_trend"],
-        decisionTime:     Date.now(),
-        decisionPrice:    lastMidPrice[symbol] || null,
-        session,
-        emaDistance:      parseFloat(emaDistance.toFixed(2)),
-        candleStrength:   parseFloat(candleStrength.toFixed(3)),
-        spread,
-        trendBucket:      trendBkt,
-        volatilityBucket: volBkt,
-        entryDistance:    parseFloat(entryDistance.toFixed(2)),
-      };
-    }
-
-    // ── BUY ───────────────────────────────────────────────────────────────
-    // GATE v3 — see _buyAll / _buyHard / _buyRelaxed above for exact logic.
-    // Soft: m5trend, m1trend, m1close. Hard: m5close, m5candle, ema, strength, m1candle, m1prev.
-    // Relaxed path: passScore >= 6 AND anchor(ema + strength + candle) all TRUE.
-    if (_buyAll && !_weakRelaxedBuyReject) {
-      const _m1TrendStatus = m1LastFast > m1LastSlow; // M1TREND_EXP: tracked, not blocking
-      const _m5TrendStatus = lastFast > lastSlow;      // M5TREND_EXP: tracked, not blocking
-      const _m1CloseStatus = m1LastClose > m1LastFast; // M1CLOSE_EXP: tracked, not blocking
-      const _entryGate     = _buyHard ? "HARD" : "RELAXED";
-      if (!_m5TrendStatus) {
-        console.log(`[M5TREND_EXP] BUY ${symbol} with m5trend=FALSE (EMA20=${lastFast.toFixed(5)} < EMA50=${lastSlow.toFixed(5)}) — experiment entry`);
-      }
-      if (!_m1CloseStatus) {
-        console.log(`[M1CLOSE_EXP] BUY ${symbol} with m1close=FALSE (m1Close=${m1LastClose.toFixed(5)} < EMA9=${m1LastFast.toFixed(5)}) — experiment entry`);
-      }
-      if (_entryGate === "RELAXED") {
-        console.log(`[RELAXED_GATE] BUY ${symbol} passScore=${_buyPassScore}/9 — anchor(ema+str+candle)=TRUE — relaxed gate fired`);
-      }
-      // TRADE QUALITY TELEMETRY — full 9-condition map stored on every trade_open for server-side analysis
-      const _m5CandleType  = bullishCandle(lastCandle) ? "bullish" : "neutral-doji";
-      const _m1PrevType    = bullishCandle(m1PrevCandle) ? "bullish" : "neutral-doji";
-      if (!_m1TrendStatus) {
-        console.log(`[M1TREND_EXP] BUY ${symbol} with m1trend=FALSE (EMA9=${m1LastFast.toFixed(5)} < EMA21=${m1LastSlow.toFixed(5)}) — experiment entry`);
-      }
-      console.log(
-        `=== TRADE OPEN ===\nWHY BUY ${symbol}:\nM5 trend: bullish (fast > slow)\nM5 candle: ${_m5CandleType}\nEMA distance: ${emaDistance.toFixed(1)} pips\nATR: ${atrPips.toFixed(1)} pips\nCandle strength: ${candleStrength.toFixed(2)}\nM1 confirmation: bullish candle + ${_m1PrevType} prev + close above EMA9 [m1trend=${_m1TrendStatus}]\nEntry dist: ${entryDistance.toFixed(2)}p\nSpread: ${spread.toFixed(2)} pips\nRisk: ${(RISK_PERCENT * 100).toFixed(1)}%\nUnits: ${units}\nSL: ${stopLossPips}p  TP: ${takeProfitPips}p  RR: 1:${(takeProfitPips / stopLossPips).toFixed(1)}`,
-      );
-      console.log(`MTF BUY CONFIRMED -> ${symbol}`);
-
-       // ── CONTROLLED INTELLIGENCE — Shadow output is information only ────────
-      const _gBuy = _shadowGate;
-      if (_gBuy.blocked) {
-         logEvent({
-           type: "shadow_gate_advisory_only",
-           signalId, symbol, session, side: "buy",
-           reason: _gBuy.reason || "shadow_gate_recommendation",
-           shadowMode: _gBuy.mode || null,
-         });
-      }
-        const _coopBuy = await cooperativeEntry({
-         signalId, symbol, side: "buy",
-         conditionMap: _buyCondMap, entryGate: _entryGate,
-         passCount: _buyPassCount,
-         fingerprint: _fpHash(_buyFp),
-         spread, atrPips, emaDistance, candleStrength,
-         trendBucket: trendBkt, volatilityBucket: volBkt, spreadBucket: spreadBkt,
-        shadowAdvisory: _gBuy.advisory,
-      });
-      recordDMetaEntryHandoff({ signalId, symbol, side: "buy" }, _coopBuy);
-       const _baselineCollectionBuy = canCollectLiveBaseline({
-         decision: _coopBuy.capitalGateDecision,
-         reason: _coopBuy.capitalGateReason,
-       });
-       if (_coopBuy.capitalGateDecision !== "ALLOW" && !_baselineCollectionBuy) {
-         logControlledLiveDecision(
-           { signalId, symbol, side: "buy" },
-           _coopBuy,
-           _coopBuy.capitalGateDecision === "BLOCK" ? "NO_TRADE" : "ABSTAIN",
-         );
-         logEvent({
-           type: "signal_filtered",
-           signalId, symbol, session,
-           reason: `capital_gate_${String(_coopBuy.capitalGateDecision || "ABSTAIN").toLowerCase()}`,
-           capitalGateReason: _coopBuy.capitalGateReason || null,
-         });
-        return;
-      }
-       if (_baselineCollectionBuy) {
-         logEvent({
-           type: "controlled_baseline_collection",
-           signalId, symbol, side: "buy",
-           capitalGateDecision: _coopBuy.capitalGateDecision,
-           capitalGateReason: _coopBuy.capitalGateReason,
-           shadowInfluence: false,
-           authority: "live_bot",
-         });
-       }
-       // ── END CONTROLLED INTELLIGENCE ──────────────────────────────────────
-      symbolSignalId[symbol]      = signalId;
-      symbolEntryMeta[symbol]     = { passCount: _buyPassCount, m1TrendAtEntry: _m1TrendStatus, m5TrendAtEntry: _m5TrendStatus, m1CloseAtEntry: _m1CloseStatus, entryGate: _entryGate };
-      activeEntrySnapshot[symbol] = {                             // FORENSICS TELEMETRY
-        ...fullSnapshot,
-        fingerprint:    _fpHash(_buyFp),
-        side:           "buy",
-      };
-      lastTradeDirection[symbol] = "buy";                          // TELEMETRY ONLY — for cooldown analysis
-      const buyPlaced = await placeTrade(symbol, "buy", units, stopLossPips, takeProfitPips);
-       logControlledLiveDecision(
-         { signalId, symbol, side: "buy" },
-         _coopBuy,
-         buyPlaced ? "TRADE" : "NO_TRADE",
-       );
-       if (!buyPlaced) return;
-
-      await logEvent({
-        type: "trade_open",
-        signalId, symbol, session,
-        side: "buy",
-        ...fullSnapshot,
-        stopLossPips, takeProfitPips,
-        risk: RISK_PERCENT, units,
-        fingerprint:    _fpHash(_buyFp),
-        fp:             _buyFp,
-        m1TrendAtEntry: _m1TrendStatus,   // M1TREND_EXP — A/B segmentation field
-        m5TrendAtEntry: _m5TrendStatus,   // M5TREND_EXP — A/B segmentation field
-        m1CloseAtEntry: _m1CloseStatus,   // M1CLOSE_EXP — A/B segmentation field
-        entryGate:      _entryGate,       // GATE_V3: "HARD" | "RELAXED"
-        passCount:      _buyPassCount,    // QUALITY TELEMETRY — # of 9 conditions true at entry
-        conditionMap:   _buyCondMap,      // QUALITY TELEMETRY — full per-condition state for analysis
-      });
-      void exitEngineX.onTradeOpen({
-        signalId,
-        symbol,
-        side: "buy",
-        session,
-        atrPips,
-        spreadPips: spread,
-        emaDistance,
-        trendBucket: trendBkt,
-        volatilityBucket: volBkt,
-        fingerprint: _fpHash(_buyFp),
-        entryQuality: _buyPassCount / 9,
-        passCount: _buyPassCount,
-      }).catch((err) => {
-        console.log(`[EXIT ENGINE X] Open evaluation skipped: ${err.message}`);
-      });
-
-      preFilterCounters.entry_allowed++;                                      // TELEMETRY ONLY
-    }
-
-    // ── SELL ──────────────────────────────────────────────────────────────
-    // GATE v3 — see _sellAll / _sellHard / _sellRelaxed above for exact logic.
-    // Soft: m5trend, m1trend, m1close. Hard: m5close, m5candle, ema, strength, m1candle, m1prev.
-    // Relaxed path: passScore >= 6 AND anchor(ema + strength + candle) all TRUE.
-    if (_sellAll && !_weakRelaxedSellReject) {
-      const _m1TrendStatus = m1LastFast < m1LastSlow; // M1TREND_EXP: tracked, not blocking
-      const _m5TrendStatus = lastFast < lastSlow;      // M5TREND_EXP: tracked, not blocking
-      const _m1CloseStatus = m1LastClose < m1LastFast; // M1CLOSE_EXP: tracked, not blocking
-      const _entryGate     = _sellHard ? "HARD" : "RELAXED";
-      if (!_m5TrendStatus) {
-        console.log(`[M5TREND_EXP] SELL ${symbol} with m5trend=FALSE (EMA20=${lastFast.toFixed(5)} > EMA50=${lastSlow.toFixed(5)}) — experiment entry`);
-      }
-      if (!_m1CloseStatus) {
-        console.log(`[M1CLOSE_EXP] SELL ${symbol} with m1close=FALSE (m1Close=${m1LastClose.toFixed(5)} > EMA9=${m1LastFast.toFixed(5)}) — experiment entry`);
-      }
-      if (_entryGate === "RELAXED") {
-        console.log(`[RELAXED_GATE] SELL ${symbol} passScore=${_sellPassScore}/9 — anchor(ema+str+candle)=TRUE — relaxed gate fired`);
-      }
-      // TRADE QUALITY TELEMETRY — full 9-condition map stored on every trade_open for server-side analysis
-      const _m5CandleType  = bearishCandle(lastCandle) ? "bearish" : "neutral-doji";
-      const _m1PrevType    = bearishCandle(m1PrevCandle) ? "bearish" : "neutral-doji";
-      if (!_m1TrendStatus) {
-        console.log(`[M1TREND_EXP] SELL ${symbol} with m1trend=FALSE (EMA9=${m1LastFast.toFixed(5)} > EMA21=${m1LastSlow.toFixed(5)}) — experiment entry`);
-      }
-      console.log(
-        `=== TRADE OPEN ===\nWHY SELL ${symbol}:\nM5 trend: bearish (fast < slow)\nM5 candle: ${_m5CandleType}\nEMA distance: ${emaDistance.toFixed(1)} pips\nATR: ${atrPips.toFixed(1)} pips\nCandle strength: ${candleStrength.toFixed(2)}\nM1 confirmation: bearish candle + ${_m1PrevType} prev + close below EMA9 [m1trend=${_m1TrendStatus}]\nEntry dist: ${entryDistance.toFixed(2)}p\nSpread: ${spread.toFixed(2)} pips\nRisk: ${(RISK_PERCENT * 100).toFixed(1)}%\nUnits: ${units}\nSL: ${stopLossPips}p  TP: ${takeProfitPips}p  RR: 1:${(takeProfitPips / stopLossPips).toFixed(1)}`,
-      );
-      console.log(`MTF SELL CONFIRMED -> ${symbol}`);
-
-       // ── CONTROLLED INTELLIGENCE — Shadow output is information only ────────
-      const _gSell = _shadowGate;
-      if (_gSell.blocked) {
-         logEvent({
-           type: "shadow_gate_advisory_only",
-           signalId, symbol, session, side: "sell",
-           reason: _gSell.reason || "shadow_gate_recommendation",
-           shadowMode: _gSell.mode || null,
-         });
-      }
-       const _coopSell = await cooperativeEntry({
-         signalId, symbol, side: "sell",
-         conditionMap: _sellCondMap, entryGate: _entryGate,
-         passCount: _sellPassCount,
-         fingerprint: _fpHash(_sellFp),
-         spread, atrPips, emaDistance, candleStrength,
-         trendBucket: trendBkt, volatilityBucket: volBkt, spreadBucket: spreadBkt,
-        shadowAdvisory: _gSell.advisory,
-      });
-      recordDMetaEntryHandoff({ signalId, symbol, side: "sell" }, _coopSell);
-       const _baselineCollectionSell = canCollectLiveBaseline({
-         decision: _coopSell.capitalGateDecision,
-         reason: _coopSell.capitalGateReason,
-       });
-       if (_coopSell.capitalGateDecision !== "ALLOW" && !_baselineCollectionSell) {
-         logControlledLiveDecision(
-           { signalId, symbol, side: "sell" },
-           _coopSell,
-           _coopSell.capitalGateDecision === "BLOCK" ? "NO_TRADE" : "ABSTAIN",
-         );
-         logEvent({
-           type: "signal_filtered",
-           signalId, symbol, session,
-           reason: `capital_gate_${String(_coopSell.capitalGateDecision || "ABSTAIN").toLowerCase()}`,
-           capitalGateReason: _coopSell.capitalGateReason || null,
-         });
-        return;
-      }
-       if (_baselineCollectionSell) {
-         logEvent({
-           type: "controlled_baseline_collection",
-           signalId, symbol, side: "sell",
-           capitalGateDecision: _coopSell.capitalGateDecision,
-           capitalGateReason: _coopSell.capitalGateReason,
-           shadowInfluence: false,
-           authority: "live_bot",
-         });
-       }
-       // ── END CONTROLLED INTELLIGENCE ──────────────────────────────────────
-      symbolSignalId[symbol]      = signalId;
-      symbolEntryMeta[symbol]     = { passCount: _sellPassCount, m1TrendAtEntry: _m1TrendStatus, m5TrendAtEntry: _m5TrendStatus, m1CloseAtEntry: _m1CloseStatus, entryGate: _entryGate };
-      activeEntrySnapshot[symbol] = {                             // FORENSICS TELEMETRY
-        ...fullSnapshot,
-        fingerprint:    _fpHash(_sellFp),
-        side:           "sell",
-      };
-      lastTradeDirection[symbol] = "sell";                         // TELEMETRY ONLY — for cooldown analysis
-      const sellPlaced = await placeTrade(symbol, "sell", units, stopLossPips, takeProfitPips);
-       logControlledLiveDecision(
-         { signalId, symbol, side: "sell" },
-         _coopSell,
-         sellPlaced ? "TRADE" : "NO_TRADE",
-       );
-       if (!sellPlaced) return;
-
-      await logEvent({
-        type: "trade_open",
-        signalId, symbol, session,
-        side: "sell",
-        ...fullSnapshot,
-        stopLossPips, takeProfitPips,
-        risk: RISK_PERCENT, units,
-        fingerprint:    _fpHash(_sellFp),
-        fp:             _sellFp,
-        m1TrendAtEntry: _m1TrendStatus,   // M1TREND_EXP — A/B segmentation field
-        m5TrendAtEntry: _m5TrendStatus,   // M5TREND_EXP — A/B segmentation field
-        m1CloseAtEntry: _m1CloseStatus,   // M1CLOSE_EXP — A/B segmentation field
-        entryGate:      _entryGate,       // GATE_V3: "HARD" | "RELAXED"
-        passCount:      _sellPassCount,   // QUALITY TELEMETRY — # of 9 conditions true at entry
-        conditionMap:   _sellCondMap,     // QUALITY TELEMETRY — full per-condition state for analysis
-      });
-      void exitEngineX.onTradeOpen({
-        signalId,
-        symbol,
-        side: "sell",
-        session,
-        atrPips,
-        spreadPips: spread,
-        emaDistance,
-        trendBucket: trendBkt,
-        volatilityBucket: volBkt,
-        fingerprint: _fpHash(_sellFp),
-        entryQuality: _sellPassCount / 9,
-        passCount: _sellPassCount,
-      }).catch((err) => {
-        console.log(`[EXIT ENGINE X] Open evaluation skipped: ${err.message}`);
-      });
-
-      preFilterCounters.entry_allowed++;                                      // TELEMETRY ONLY
-    }
-  } catch (err) {
-    console.log(`Strategy error ${symbol}`, err.message);
-  }
+  throw new Error("legacy_strategy_disabled_central_ai_core_is_authority");
 } // strategy()
 
 // ── MAIN BOT LOOP ─────────────────────────────────────────────────────────────
 
+let centralAICoreRuntime = null;
+async function initializeCentralAICore() {
+  if (centralAICoreRuntime) return centralAICoreRuntime;
+  if (!telemetryDb) throw new Error("central_ai_telemetry_database_required");
+  // Reuse the Live-owned gateway already used by startup close recovery.
+  // The supervisor runs this same idempotent migration set before spawning
+  // Live. Recheck from the execution process as a hard dependency so a direct
+  // start cannot bypass PostgreSQL schema readiness.
+  if (/^postgres(?:ql)?:\/\//i.test(String(process.env.DATABASE_URL || ""))) {
+    if (!telemetryDb?._pool) throw new Error("central_ai_postgres_pool_unavailable_for_migrations");
+    const { ensureSchema } = require("./telemetry/migrations/autoMigrate");
+    const migration = await ensureSchema(telemetryDb._pool);
+    if (migration.ok !== true) throw new Error("central_ai_postgres_schema_migration_failed");
+    console.log(`[AI CORE] PostgreSQL schema ready; applied=${migration.applied.length}, skipped=${migration.skipped.length}`);
+  }
+  const brokerPort = getLiveBrokerPort();
+  const { createCentralLiveRuntime } = require("./ai-core/integrations/central-live-runtime");
+  centralAICoreRuntime = await createCentralLiveRuntime({
+    db: telemetryDb,
+    brokerPort,
+    env: process.env,
+    accountId: ACCOUNT_ID,
+    symbols: SYMBOLS.filter(symbol => !DISABLED_SYMBOLS.includes(symbol)),
+    timeframe: MAIN_TIMEFRAME,
+    recordEvent: async (event) => {
+      const persisted = await logEvent({ ...event, botId: "FOREX_ENGINE_PRO" });
+      if (persisted === false) throw new Error("central_ai_telemetry_persistence_failed");
+    },
+    beginCloseIntent,
+    markCloseIntentResult,
+    commitTradeClose,
+    canWriteNonCritical: async () => (await storageBudget.getUsage()).allowNonCriticalWrites === true,
+  });
+  console.log(`[AI CORE] Mandatory central authority ready; execution environment=${centralAICoreRuntime.executionEnvironment}`);
+  return centralAICoreRuntime;
+}
+
 async function runBot() {
+  // No legacy strategy fallback: Live cannot enter its loop without the central AI Core.
+  await initializeCloseRecovery();
+  await initializeLiveTelemetryReconciler();
+  const aiCore = await initializeCentralAICore();
   while (true) {
     try {
-      const now  = new Date();
-      const day  = now.getUTCDay();
+      const now = new Date();
+      const day = now.getUTCDay();
       const hour = now.getUTCHours();
-
       if (day === 6 || (day === 0 && hour < 21)) {
         console.log("FOREX CLOSED");
         await sleep(600000);
         continue;
       }
 
-      const currentDay = new Date().getUTCDate();
-      if (currentDay !== lastTradeDay) {
-        dailyTrades            = 0;
-        lastTradeDay           = currentDay;
-        // DAILY STATS RESET — only on new UTC day
-        stats.wins             = 0;
-        stats.losses           = 0;
-        stats.totalTrades      = 0;
-        stats.totalPeakPips    = 0;
-        stats.totalDurationMin = 0;
-      }
-
-      // DAILY LIMIT
-      if (dailyTrades >= MAX_DAILY_TRADES) {
-        console.log("===== TODAY STATS =====");
-        console.log(`Trades: ${stats.totalTrades}`);
-        console.log(`Wins: ${stats.wins}`);
-        console.log(`Losses: ${stats.losses}`);
-
-        const winRate =
-          stats.totalTrades > 0
-            ? ((stats.wins / stats.totalTrades) * 100).toFixed(1)
-            : 0;
-        console.log(`Winrate: ${winRate}%`);
-
-        const avgPeak =
-          stats.totalTrades > 0
-            ? (stats.totalPeakPips / stats.totalTrades).toFixed(1)
-            : 0;
-        const avgDuration =
-          stats.totalTrades > 0
-            ? (stats.totalDurationMin / stats.totalTrades).toFixed(1)
-            : 0;
-        console.log(`Avg peak profit: ${avgPeak} pips`);
-        console.log(`Avg trade duration: ${avgDuration} min`);
-        console.log("MAX DAILY TRADES REACHED");
-
-        await manageTrades();
-        await checkBlockedOutcomes();        // TELEMETRY ONLY
-        await checkAlmostTradeOutcomes();    // TELEMETRY ONLY
-        await sleep(60000);
-        continue;
-      }
-
-      const openTrades = await getOpenTrades();
-      if (openTrades.length >= MAX_OPEN_TRADES) {
-        await manageTrades();
-        await checkBlockedOutcomes();        // TELEMETRY ONLY
-        await checkAlmostTradeOutcomes();    // TELEMETRY ONLY
-        await sleep(5000);
-        continue;
-      }
-
-      // SYMBOL LOOP
-      for (const symbol of SYMBOLS) {
-        await manageTrades();
-        await strategy(symbol);
-        await sleep(2000);
-      }
-
-      // MANAGE OPEN TRADES
-      await manageTrades();
-
-      // BLOCKED OUTCOME CHECK — TELEMETRY ONLY
+      const cycle = await aiCore.runCycle({ allowEntries: closeRecoveryReady });
+      console.log("[AI CORE] Central decision cycle", JSON.stringify(cycle));
       await checkBlockedOutcomes();
-      await checkAlmostTradeOutcomes(); // TELEMETRY ONLY
-
-      // MAIN LOOP DELAY
+      await checkAlmostTradeOutcomes();
       await sleep(5000);
     } catch (err) {
-      console.log("Main loop error", err.message);
+      // Fail closed. No legacy decision fallback is permitted.
+      console.error("[AI CORE] Central cycle failed; no legacy fallback", err.message);
       await sleep(10000);
     }
   }
@@ -2960,4 +1250,7 @@ function startBlockSummaryPrinter() {
 }
 
 startBlockSummaryPrinter();
-runBot();
+runBot().catch((error) => {
+  console.error("[FATAL] Bot startup failed closed", error);
+  process.exitCode = 1;
+});

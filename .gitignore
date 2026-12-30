@@ -47,3 +47,12 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Local runtime databases and state (never commit)
+data/*.db
+data/*.db-*
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
