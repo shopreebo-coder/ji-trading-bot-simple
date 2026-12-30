@@ -1,0 +1,13 @@
+{
+  "name": "forex-ai-core",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Tool-using central reasoning agent and read-only intelligence layer for FOREX ENGINE PRO",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js tests/execution/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
