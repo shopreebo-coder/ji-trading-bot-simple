@@ -1,0 +1,1570 @@
+TAP version 13
+# Subtest: disabled startup recovery never runs and never grants readiness
+ok 1 - disabled startup recovery never runs and never grants readiness
+  ---
+  duration_ms: 1.244447
+  type: 'test'
+  ...
+# Subtest: enabled startup recovery migrates first and grants readiness only after clean scan
+ok 2 - enabled startup recovery migrates first and grants readiness only after clean scan
+  ---
+  duration_ms: 0.76018
+  type: 'test'
+  ...
+# Subtest: unresolved close blocks startup readiness
+ok 3 - unresolved close blocks startup readiness
+  ---
+  duration_ms: 0.279829
+  type: 'test'
+  ...
+# Subtest: recovery errors fail closed
+ok 4 - recovery errors fail closed
+  ---
+  duration_ms: 0.24714
+  type: 'test'
+  ...
+# Subtest: unresolved durable close intents block startup even when reconciliation scan is clean
+ok 5 - unresolved durable close intents block startup even when reconciliation scan is clean
+  ---
+  duration_ms: 1.197867
+  type: 'test'
+  ...
+# Subtest: truncated close-intent scan blocks startup rather than granting false readiness
+ok 6 - truncated close-intent scan blocks startup rather than granting false readiness
+  ---
+  duration_ms: 0.237216
+  type: 'test'
+  ...
+# Subtest: unresolved reconciliation commit blocks startup readiness
+ok 7 - unresolved reconciliation commit blocks startup readiness
+  ---
+  duration_ms: 0.303716
+  type: 'test'
+  ...
+# Subtest: startup resolves durable close intents before granting readiness
+ok 8 - startup resolves durable close intents before granting readiness
+  ---
+  duration_ms: 0.254281
+  type: 'test'
+  ...
+# Subtest: does not commit telemetry or clear local state when broker close is not confirmed
+ok 9 - does not commit telemetry or clear local state when broker close is not confirmed
+  ---
+  duration_ms: 2.047563
+  type: 'test'
+  ...
+# Subtest: commits telemetry before cleanup only after confirmed broker close
+ok 10 - commits telemetry before cleanup only after confirmed broker close
+  ---
+  duration_ms: 0.321913
+  type: 'test'
+  ...
+# Subtest: does not clear local state if post-fill bookkeeping fails
+ok 11 - does not clear local state if post-fill bookkeeping fails
+  ---
+  duration_ms: 0.291688
+  type: 'test'
+  ...
+# (node:1478) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: durable close commit applies once per OANDA transaction ID
+ok 12 - durable close commit applies once per OANDA transaction ID
+  ---
+  duration_ms: 3.027404
+  type: 'test'
+  ...
+# Subtest: transaction rolls back receipt if durable bookkeeping fails
+ok 13 - transaction rolls back receipt if durable bookkeeping fails
+  ---
+  duration_ms: 1.335485
+  type: 'test'
+  ...
+# Subtest: Live no longer contains an executable legacy close path
+ok 14 - Live no longer contains an executable legacy close path
+  ---
+  duration_ms: 1.817868
+  type: 'test'
+  ...
+# Subtest: Live reconciler uses the same broker gateway as trading and recovery
+ok 15 - Live reconciler uses the same broker gateway as trading and recovery
+  ---
+  duration_ms: 1.570196
+  type: 'test'
+  ...
+# Subtest: API parent has no OANDA network client and does not start a second reconciler
+ok 16 - API parent has no OANDA network client and does not start a second reconciler
+  ---
+  duration_ms: 1.249916
+  type: 'test'
+  ...
+# Subtest: OANDA adapter requires HTTPS, account and bearer credentials
+ok 17 - OANDA adapter requires HTTPS, account and bearer credentials
+  ---
+  duration_ms: 1.166952
+  type: 'test'
+  ...
+# Subtest: OPEN sends signed units and broker-side SL/TP protection
+ok 18 - OPEN sends signed units and broker-side SL/TP protection
+  ---
+  duration_ms: 0.549916
+  type: 'test'
+  ...
+# Subtest: SELL uses negative OANDA units
+ok 19 - SELL uses negative OANDA units
+  ---
+  duration_ms: 0.208643
+  type: 'test'
+  ...
+# Subtest: position commands use the exact trade id and requested fields
+ok 20 - position commands use the exact trade id and requested fields
+  ---
+  duration_ms: 1.156326
+  type: 'test'
+  ...
+# Subtest: order response normalizer distinguishes fill, rejection and unknown
+ok 21 - order response normalizer distinguishes fill, rejection and unknown
+  ---
+  duration_ms: 0.171327
+  type: 'test'
+  ...
+# Subtest: HOLD and NO_TRADE never call OANDA
+ok 22 - HOLD and NO_TRADE never call OANDA
+  ---
+  duration_ms: 0.131377
+  type: 'test'
+  ...
+# Subtest: protection updates are not reported as filled without a fill transaction
+ok 23 - protection updates are not reported as filled without a fill transaction
+  ---
+  duration_ms: 0.274592
+  type: 'test'
+  ...
+# Subtest: close is not reported as filled without OANDA fill confirmation
+ok 24 - close is not reported as filled without OANDA fill confirmation
+  ---
+  duration_ms: 0.25359
+  type: 'test'
+  ...
+# Subtest: recovers one exact matching close fill after persisted cursor
+ok 25 - recovers one exact matching close fill after persisted cursor
+  ---
+  duration_ms: 1.676176
+  type: 'test'
+  ...
+# Subtest: does not guess when no matching transaction exists
+ok 26 - does not guess when no matching transaction exists
+  ---
+  duration_ms: 0.311598
+  type: 'test'
+  ...
+# Subtest: blocks when multiple close fills match the same trade
+ok 27 - blocks when multiple close fills match the same trade
+  ---
+  duration_ms: 0.325329
+  type: 'test'
+  ...
+# Subtest: blocks when transaction history exceeds configured safety limit
+ok 28 - blocks when transaction history exceeds configured safety limit
+  ---
+  duration_ms: 0.319079
+  type: 'test'
+  ...
+# Subtest: requires a valid pre-close cursor
+ok 29 - requires a valid pre-close cursor
+  ---
+  duration_ms: 0.447792
+  type: 'test'
+  ...
+# Subtest: does not mistake a partial trade reduction for a full close intent
+ok 30 - does not mistake a partial trade reduction for a full close intent
+  ---
+  duration_ms: 1.661824
+  type: 'test'
+  ...
+# (node:1518) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: full close reconciles only with matching broker fill and trade absent from open trades
+ok 31 - full close reconciles only with matching broker fill and trade absent from open trades
+  ---
+  duration_ms: 2.785941
+  type: 'test'
+  ...
+# Subtest: full close remains inconsistent if broker still reports trade open
+ok 32 - full close remains inconsistent if broker still reports trade open
+  ---
+  duration_ms: 0.586069
+  type: 'test'
+  ...
+# Subtest: partial close requires matching reduction, expected units, and trade remains open
+ok 33 - partial close requires matching reduction, expected units, and trade remains open
+  ---
+  duration_ms: 0.860271
+  type: 'test'
+  ...
+# Subtest: missing or wrong transaction evidence never commits
+ok 34 - missing or wrong transaction evidence never commits
+  ---
+  duration_ms: 0.574542
+  type: 'test'
+  ...
+# Subtest: startup recovery retries COMMITTING bookkeeping from exact broker transaction without resubmitting
+ok 35 - startup recovery retries COMMITTING bookkeeping from exact broker transaction without resubmitting
+  ---
+  duration_ms: 2.861023
+  type: 'test'
+  ...
+# (node:1519) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: runtime resolves an UNKNOWN close from OANDA history and commits durable recovery event once
+ok 36 - runtime resolves an UNKNOWN close from OANDA history and commits durable recovery event once
+  ---
+  duration_ms: 7.370923
+  type: 'test'
+  ...
+# Subtest: entry requires an OANDA fill transaction
+ok 37 - entry requires an OANDA fill transaction
+  ---
+  duration_ms: 1.488193
+  type: 'test'
+  ...
+# Subtest: trade close requires an OANDA fill transaction
+ok 38 - trade close requires an OANDA fill transaction
+  ---
+  duration_ms: 0.371017
+  type: 'test'
+  ...
+# (node:1539) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: trade_close event and broker receipt persist exactly once
+ok 39 - trade_close event and broker receipt persist exactly once
+  ---
+  duration_ms: 3.329667
+  type: 'test'
+  ...
+# Subtest: invalid event rolls back the transaction receipt
+ok 40 - invalid event rolls back the transaction receipt
+  ---
+  duration_ms: 2.463872
+  type: 'test'
+  ...
+# Subtest: close intent is durable before broker submission and transitions once
+ok 41 - close intent is durable before broker submission and transitions once
+  ---
+  duration_ms: 1.255865
+  type: 'test'
+  ...
+# Subtest: close intent refuses broker boundary when intent persistence fails
+ok 42 - close intent refuses broker boundary when intent persistence fails
+  ---
+  duration_ms: 1.012219
+  type: 'test'
+  ...
+# Subtest: close intent can be durably recorded without cursor so a risk-reducing close is not suppressed
+ok 43 - close intent can be durably recorded without cursor so a risk-reducing close is not suppressed
+  ---
+  duration_ms: 1.106721
+  type: 'test'
+  ...
+# Subtest: history recovery can promote UNKNOWN intent to CONFIRMED but late UNKNOWN cannot overwrite it
+ok 44 - history recovery can promote UNKNOWN intent to CONFIRMED but late UNKNOWN cannot overwrite it
+  ---
+  duration_ms: 0.677617
+  type: 'test'
+  ...
+# Subtest: telemetry migration adds transaction cursor to an existing close-intent table
+ok 45 - telemetry migration adds transaction cursor to an existing close-intent table
+  ---
+  duration_ms: 0.617386
+  type: 'test'
+  ...
+# Subtest: unresolved close intent holds a per-trade guard until durable close commit
+ok 46 - unresolved close intent holds a per-trade guard until durable close commit
+  ---
+  duration_ms: 1.097757
+  type: 'test'
+  ...
+# Subtest: failed close commit retains the per-trade guard
+ok 47 - failed close commit retains the per-trade guard
+  ---
+  duration_ms: 1.38582
+  type: 'test'
+  ...
+# Subtest: agent uses allowlisted read-only tool then returns final answer
+ok 48 - agent uses allowlisted read-only tool then returns final answer
+  ---
+  duration_ms: 2.944149
+  type: 'test'
+  ...
+# Subtest: agent rejects unknown tools
+ok 49 - agent rejects unknown tools
+  ---
+  duration_ms: 0.525158
+  type: 'test'
+  ...
+# Subtest: agent stops when model exceeds tool-round limit
+ok 50 - agent stops when model exceeds tool-round limit
+  ---
+  duration_ms: 0.525468
+  type: 'test'
+  ...
+# Subtest: central Live config requires model, broker credentials and complete risk policy
+ok 51 - central Live config requires model, broker credentials and complete risk policy
+  ---
+  duration_ms: 2.109005
+  type: 'test'
+  ...
+# Subtest: supervisor preflight validates model and policy without requiring or reading OANDA credentials
+ok 52 - supervisor preflight validates model and policy without requiring or reading OANDA credentials
+  ---
+  duration_ms: 1.19264
+  type: 'test'
+  ...
+# Subtest: Live endpoint requires a separate explicit approval flag
+ok 53 - Live endpoint requires a separate explicit approval flag
+  ---
+  duration_ms: 0.242645
+  type: 'test'
+  ...
+# Subtest: production bot loop uses only the central AI runtime and has no legacy fallback
+ok 54 - production bot loop uses only the central AI runtime and has no legacy fallback
+  ---
+  duration_ms: 0.597222
+  type: 'test'
+  ...
+# Subtest: valid market snapshot is normalized and excludes unknown fields
+ok 55 - valid market snapshot is normalized and excludes unknown fields
+  ---
+  duration_ms: 1.502865
+  type: 'test'
+  ...
+# Subtest: invalid crossed market quotes are rejected
+ok 56 - invalid crossed market quotes are rejected
+  ---
+  duration_ms: 0.675263
+  type: 'test'
+  ...
+# Subtest: position side and numeric fields are validated
+ok 57 - position side and numeric fields are validated
+  ---
+  duration_ms: 0.291398
+  type: 'test'
+  ...
+# Subtest: risk policy rejects excessive proposed risk
+ok 58 - risk policy rejects excessive proposed risk
+  ---
+  duration_ms: 0.272759
+  type: 'test'
+  ...
+# Subtest: decision is recommendation only and never executable
+ok 59 - decision is recommendation only and never executable
+  ---
+  duration_ms: 0.803015
+  type: 'test'
+  ...
+# Subtest: unsupported model action is rejected
+ok 60 - unsupported model action is rejected
+  ---
+  duration_ms: 0.141933
+  type: 'test'
+  ...
+# Subtest: position analysis preserves MFE/MAE context
+ok 61 - position analysis preserves MFE/MAE context
+  ---
+  duration_ms: 0.470536
+  type: 'test'
+  ...
+# Subtest: approval resolution records approval but never executes
+ok 62 - approval resolution records approval but never executes
+  ---
+  duration_ms: 0.498869
+  type: 'test'
+  ...
+# Subtest: expired approval cannot be accepted
+ok 63 - expired approval cannot be accepted
+  ---
+  duration_ms: 0.478208
+  type: 'test'
+  ...
+# Subtest: risk policy refuses to approve a new entry when open-position count is unknown
+ok 64 - risk policy refuses to approve a new entry when open-position count is unknown
+  ---
+  duration_ms: 0.357487
+  type: 'test'
+  ...
+# Subtest: decision preserves the complete AI command intent without enabling execution
+ok 65 - decision preserves the complete AI command intent without enabling execution
+  ---
+  duration_ms: 0.329504
+  type: 'test'
+  ...
+# Subtest: decision rejects incomplete position management commands
+ok 66 - decision rejects incomplete position management commands
+  ---
+  duration_ms: 0.146751
+  type: 'test'
+  ...
+# Subtest: decision rejects malformed open risk and size values
+ok 67 - decision rejects malformed open risk and size values
+  ---
+  duration_ms: 0.162153
+  type: 'test'
+  ...
+# Subtest: central AI Core policy is the only way to authorize an executable decision
+ok 68 - central AI Core policy is the only way to authorize an executable decision
+  ---
+  duration_ms: 0.141201
+  type: 'test'
+  ...
+# Subtest: central policy blocks new entries when validated knowledge evidence is unavailable
+ok 69 - central policy blocks new entries when validated knowledge evidence is unavailable
+  ---
+  duration_ms: 0.151948
+  type: 'test'
+  ...
+# Subtest: central policy permits an entry only when validated knowledge evidence exists
+ok 70 - central policy permits an entry only when validated knowledge evidence exists
+  ---
+  duration_ms: 0.236174
+  type: 'test'
+  ...
+# Subtest: AI CORE authority evaluates and dispatches only its own HOLD command
+ok 71 - AI CORE authority evaluates and dispatches only its own HOLD command
+  ---
+  duration_ms: 4.557079
+  type: 'test'
+  ...
+# Subtest: AI CORE authority blocks when verified account state is unavailable
+ok 72 - AI CORE authority blocks when verified account state is unavailable
+  ---
+  duration_ms: 0.362654
+  type: 'test'
+  ...
+# (node:1574) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: durable ledger persists claims and suppresses duplicates across instances
+ok 73 - durable ledger persists claims and suppresses duplicates across instances
+  ---
+  duration_ms: 3.33166
+  type: 'test'
+  ...
+# Subtest: durable ledger rejects message id reuse with a different payload
+ok 74 - durable ledger rejects message id reuse with a different payload
+  ---
+  duration_ms: 0.934924
+  type: 'test'
+  ...
+# Subtest: durable ledger fails closed until schema migration completes
+ok 75 - durable ledger fails closed until schema migration completes
+  ---
+  duration_ms: 0.26653
+  type: 'test'
+  ...
+# Subtest: durable ledger reports unresolved submissions so Live can block new entries
+ok 76 - durable ledger reports unresolved submissions so Live can block new entries
+  ---
+  duration_ms: 0.775183
+  type: 'test'
+  ...
+# Subtest: provider composes durable loss, drawdown and gross exposure with snapshot binding
+ok 77 - provider composes durable loss, drawdown and gross exposure with snapshot binding
+  ---
+  duration_ms: 2.620543
+  type: 'test'
+  ...
+# Subtest: provider refuses a day-start baseline not observed exactly at UTC midnight
+ok 78 - provider refuses a day-start baseline not observed exactly at UTC midnight
+  ---
+  duration_ms: 1.560352
+  type: 'test'
+  ...
+# Subtest: provider refuses risk market data not bound to the exact source snapshot
+ok 79 - provider refuses risk market data not bound to the exact source snapshot
+  ---
+  duration_ms: 0.367232
+  type: 'test'
+  ...
+# Subtest: invalid market snapshot does not advance durable equity high-water
+ok 80 - invalid market snapshot does not advance durable equity high-water
+  ---
+  duration_ms: 0.239159
+  type: 'test'
+  ...
+# Subtest: invalid proposed OPEN risk does not mutate durable day baseline or equity high-water
+ok 81 - invalid proposed OPEN risk does not mutate durable day baseline or equity high-water
+  ---
+  duration_ms: 0.370466
+  type: 'test'
+  ...
+# Subtest: provider rejects stale account snapshots before market reads or durable writes
+ok 82 - provider rejects stale account snapshots before market reads or durable writes
+  ---
+  duration_ms: 0.202393
+  type: 'test'
+  ...
+# Subtest: provider rejects account snapshots timestamped too far in the future
+ok 83 - provider rejects account snapshots timestamped too far in the future
+  ---
+  duration_ms: 0.160501
+  type: 'test'
+  ...
+# Subtest: provider rejects invalid freshness configuration instead of disabling stale checks
+ok 84 - provider rejects invalid freshness configuration instead of disabling stale checks
+  ---
+  duration_ms: 0.223555
+  type: 'test'
+  ...
+# (node:1581) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: gross exposure converts each open FX notional into account currency
+ok 85 - gross exposure converts each open FX notional into account currency
+  ---
+  duration_ms: 1.069435
+  type: 'test'
+  ...
+# Subtest: gross exposure rejects missing or stale conversion quotes
+ok 86 - gross exposure rejects missing or stale conversion quotes
+  ---
+  duration_ms: 0.509024
+  type: 'test'
+  ...
+# Subtest: durable baseline computes daily loss and drawdown without lowering high-water mark
+ok 87 - durable baseline computes daily loss and drawdown without lowering high-water mark
+  ---
+  duration_ms: 2.01948
+  type: 'test'
+  ...
+# Subtest: durable baseline never silently initializes from a mid-day equity observation
+ok 88 - durable baseline never silently initializes from a mid-day equity observation
+  ---
+  duration_ms: 0.302955
+  type: 'test'
+  ...
+# Subtest: baseline store requires transaction support for crash-safe writes
+ok 89 - baseline store requires transaction support for crash-safe writes
+  ---
+  duration_ms: 0.244818
+  type: 'test'
+  ...
+# Subtest: concurrent equity observations preserve the maximum high-water value
+ok 90 - concurrent equity observations preserve the maximum high-water value
+  ---
+  duration_ms: 0.761402
+  type: 'test'
+  ...
+# Subtest: a competing baseline cannot replace the first persisted UTC-day baseline
+ok 91 - a competing baseline cannot replace the first persisted UTC-day baseline
+  ---
+  duration_ms: 0.236425
+  type: 'test'
+  ...
+# Subtest: SQLite transaction preserves risk baselines across store instances and restarts
+ok 92 - SQLite transaction preserves risk baselines across store instances and restarts
+  ---
+  duration_ms: 1.644989
+  type: 'test'
+  ...
+# Subtest: validates a complete OPEN command
+ok 93 - validates a complete OPEN command
+  ---
+  duration_ms: 4.286313
+  type: 'test'
+  ...
+# Subtest: rejects missing protection on OPEN
+ok 94 - rejects missing protection on OPEN
+  ---
+  duration_ms: 0.551197
+  type: 'test'
+  ...
+# Subtest: rejects expired command
+ok 95 - rejects expired command
+  ---
+  duration_ms: 0.289555
+  type: 'test'
+  ...
+# Subtest: rejects unknown action
+ok 96 - rejects unknown action
+  ---
+  duration_ms: 0.214963
+  type: 'test'
+  ...
+# Subtest: ledger rejects replay and conflicting reuse
+ok 97 - ledger rejects replay and conflicting reuse
+  ---
+  duration_ms: 0.777757
+  type: 'test'
+  ...
+# Subtest: command contract rejects unknown API versions
+ok 98 - command contract rejects unknown API versions
+  ---
+  duration_ms: 0.235554
+  type: 'test'
+  ...
+# Subtest: rejects unknown command envelope fields instead of silently ignoring them
+ok 99 - rejects unknown command envelope fields instead of silently ignoring them
+  ---
+  duration_ms: 0.217597
+  type: 'test'
+  ...
+# Subtest: rejects unknown nested payloads in command envelope
+ok 100 - rejects unknown nested payloads in command envelope
+  ---
+  duration_ms: 0.349245
+  type: 'test'
+  ...
+# Subtest: dispatches only after current-state and safety validation
+ok 101 - dispatches only after current-state and safety validation
+  ---
+  duration_ms: 3.970739
+  type: 'test'
+  ...
+# Subtest: stale account version is vetoed before broker call
+ok 102 - stale account version is vetoed before broker call
+  ---
+  duration_ms: 0.601643
+  type: 'test'
+  ...
+# Subtest: safety layer can veto but cannot rewrite the command
+ok 103 - safety layer can veto but cannot rewrite the command
+  ---
+  duration_ms: 0.734783
+  type: 'test'
+  ...
+# Subtest: duplicate message id never executes twice
+ok 104 - duplicate message id never executes twice
+  ---
+  duration_ms: 0.865129
+  type: 'test'
+  ...
+# Subtest: broker timeout is UNKNOWN and is not retried
+ok 105 - broker timeout is UNKNOWN and is not retried
+  ---
+  duration_ms: 0.818258
+  type: 'test'
+  ...
+# Subtest: event persistence failure after broker execution remains UNKNOWN, never REJECTED
+ok 106 - event persistence failure after broker execution remains UNKNOWN, never REJECTED
+  ---
+  duration_ms: 1.158149
+  type: 'test'
+  ...
+# Subtest: NO_TRADE and HOLD are recorded without calling the broker
+ok 107 - NO_TRADE and HOLD are recorded without calling the broker
+  ---
+  duration_ms: 0.73954
+  type: 'test'
+  ...
+# Subtest: creates a validated short-lived OPEN command from AI CORE decision
+ok 108 - creates a validated short-lived OPEN command from AI CORE decision
+  ---
+  duration_ms: 2.176757
+  type: 'test'
+  ...
+# Subtest: risk veto produces no execution command
+ok 109 - risk veto produces no execution command
+  ---
+  duration_ms: 0.243956
+  type: 'test'
+  ...
+# Subtest: missing account version is rejected
+ok 110 - missing account version is rejected
+  ---
+  duration_ms: 0.573191
+  type: 'test'
+  ...
+# Subtest: incomplete AI intent is not repaired
+ok 111 - incomplete AI intent is not repaired
+  ---
+  duration_ms: 0.315383
+  type: 'test'
+  ...
+# Subtest: unsupported decision action cannot become a broker command
+ok 112 - unsupported decision action cannot become a broker command
+  ---
+  duration_ms: 0.208913
+  type: 'test'
+  ...
+# Subtest: NO_TRADE becomes an explicit no-op command and never a broker action
+ok 113 - NO_TRADE becomes an explicit no-op command and never a broker action
+  ---
+  duration_ms: 0.239639
+  type: 'test'
+  ...
+# Subtest: recommendation-only decision cannot become an executable command
+ok 114 - recommendation-only decision cannot become an executable command
+  ---
+  duration_ms: 0.248403
+  type: 'test'
+  ...
+# Subtest: human-approval decision cannot bypass the approval gate
+ok 115 - human-approval decision cannot bypass the approval gate
+  ---
+  duration_ms: 0.163275
+  type: 'test'
+  ...
+# Subtest: uses identity conversion when quote and account currencies match
+ok 116 - uses identity conversion when quote and account currencies match
+  ---
+  duration_ms: 1.129846
+  type: 'test'
+  ...
+# Subtest: converts quote currency using direct bid conservatively
+ok 117 - converts quote currency using direct bid conservatively
+  ---
+  duration_ms: 0.642985
+  type: 'test'
+  ...
+# Subtest: converts quote currency using inverse ask conservatively
+ok 118 - converts quote currency using inverse ask conservatively
+  ---
+  duration_ms: 0.214121
+  type: 'test'
+  ...
+# Subtest: calculates EURUSD stop risk in USD account currency
+ok 119 - calculates EURUSD stop risk in USD account currency
+  ---
+  duration_ms: 0.698268
+  type: 'test'
+  ...
+# Subtest: calculates cross-currency risk with a fresh conversion quote
+ok 120 - calculates cross-currency risk with a fresh conversion quote
+  ---
+  duration_ms: 0.33924
+  type: 'test'
+  ...
+# Subtest: fails closed when conversion rate is missing, stale, or invalid
+ok 121 - fails closed when conversion rate is missing, stale, or invalid
+  ---
+  duration_ms: 0.571378
+  type: 'test'
+  ...
+# Subtest: rejects non-FX instruments and wrong-side stop losses
+ok 122 - rejects non-FX instruments and wrong-side stop losses
+  ---
+  duration_ms: 2.924409
+  type: 'test'
+  ...
+# Subtest: model and command contracts expose explicit, independent schema versions
+ok 123 - model and command contracts expose explicit, independent schema versions
+  ---
+  duration_ms: 1.317517
+  type: 'test'
+  ...
+# Subtest: current model schema converts to current execution command schema
+ok 124 - current model schema converts to current execution command schema
+  ---
+  duration_ms: 1.838088
+  type: 'test'
+  ...
+# Subtest: model schema rejects unknown or command-only fields instead of forward-interpreting them
+ok 125 - model schema rejects unknown or command-only fields instead of forward-interpreting them
+  ---
+  duration_ms: 0.565239
+  type: 'test'
+  ...
+# Subtest: command schema rejects unsupported versions and unknown future fields
+ok 126 - command schema rejects unsupported versions and unknown future fields
+  ---
+  duration_ms: 1.460903
+  type: 'test'
+  ...
+# Subtest: AICoreService blocks a recommendation-only decision from becoming a broker command
+ok 127 - AICoreService blocks a recommendation-only decision from becoming a broker command
+  ---
+  duration_ms: 3.181054
+  type: 'test'
+  ...
+# Subtest: AICoreService refuses to issue an entry command when portfolio state is unknown
+ok 128 - AICoreService refuses to issue an entry command when portfolio state is unknown
+  ---
+  duration_ms: 0.650367
+  type: 'test'
+  ...
+# Subtest: allows a fully specified entry within explicit account policy
+ok 129 - allows a fully specified entry within explicit account policy
+  ---
+  duration_ms: 1.506881
+  type: 'test'
+  ...
+# Subtest: fails closed when account loss data is missing
+ok 130 - fails closed when account loss data is missing
+  ---
+  duration_ms: 0.329384
+  type: 'test'
+  ...
+# Subtest: vetoes daily loss breach
+ok 131 - vetoes daily loss breach
+  ---
+  duration_ms: 0.217266
+  type: 'test'
+  ...
+# Subtest: vetoes stop/target on wrong side
+ok 132 - vetoes stop/target on wrong side
+  ---
+  duration_ms: 0.16022
+  type: 'test'
+  ...
+# Subtest: vetoes loosening an existing BUY stop
+ok 133 - vetoes loosening an existing BUY stop
+  ---
+  duration_ms: 0.241372
+  type: 'test'
+  ...
+# Subtest: allows tightening an existing BUY stop
+ok 134 - allows tightening an existing BUY stop
+  ---
+  duration_ms: 1.017247
+  type: 'test'
+  ...
+# Subtest: vetoes partial close beyond current position
+ok 135 - vetoes partial close beyond current position
+  ---
+  duration_ms: 0.240521
+  type: 'test'
+  ...
+# Subtest: vetoes partial close violating unit step
+ok 136 - vetoes partial close violating unit step
+  ---
+  duration_ms: 0.154572
+  type: 'test'
+  ...
+# Subtest: vetoes a new entry when the open-position cap is already reached
+ok 137 - vetoes a new entry when the open-position cap is already reached
+  ---
+  duration_ms: 0.614252
+  type: 'test'
+  ...
+# Subtest: vetoes a new entry when the UTC daily trade cap is already reached
+ok 138 - vetoes a new entry when the UTC daily trade cap is already reached
+  ---
+  duration_ms: 0.493621
+  type: 'test'
+  ...
+# Subtest: rejects missing identity
+ok 139 - rejects missing identity
+  ---
+  duration_ms: 0.83262
+  type: 'test'
+  ...
+# Subtest: rejects malformed numeric fields
+ok 140 - rejects malformed numeric fields
+  ---
+  duration_ms: 0.198979
+  type: 'test'
+  ...
+# Subtest: calculates giveback and retention
+ok 141 - calculates giveback and retention
+  ---
+  duration_ms: 0.267221
+  type: 'test'
+  ...
+# Subtest: does not invent missing values
+ok 142 - does not invent missing values
+  ---
+  duration_ms: 3.946372
+  type: 'test'
+  ...
+# Subtest: assessment is advisory and cannot execute
+ok 143 - assessment is advisory and cannot execute
+  ---
+  duration_ms: 0.214542
+  type: 'test'
+  ...
+# Subtest: invalid snapshot produces no recommendation
+ok 144 - invalid snapshot produces no recommendation
+  ---
+  duration_ms: 0.168573
+  type: 'test'
+  ...
+# Subtest: paired evidence below threshold remains learning
+ok 145 - paired evidence below threshold remains learning
+  ---
+  duration_ms: 0.474602
+  type: 'test'
+  ...
+# Subtest: paired evidence can only request review, never promote
+ok 146 - paired evidence can only request review, never promote
+  ---
+  duration_ms: 0.399299
+  type: 'test'
+  ...
+# Subtest: ignores unvalidated counterfactual records
+ok 147 - ignores unvalidated counterfactual records
+  ---
+  duration_ms: 0.274562
+  type: 'test'
+  ...
+# Subtest: reader returns bounded, projected, chronological telemetry without writes
+ok 148 - reader returns bounded, projected, chronological telemetry without writes
+  ---
+  duration_ms: 2.33816
+  type: 'test'
+  ...
+# Subtest: reader rejects unapproved event types
+ok 149 - reader rejects unapproved event types
+  ---
+  duration_ms: 0.694822
+  type: 'test'
+  ...
+# Subtest: reader rejects missing database adapter
+ok 150 - reader rejects missing database adapter
+  ---
+  duration_ms: 0.288843
+  type: 'test'
+  ...
+# Subtest: filesystem project reader reads only allowlisted regular files
+ok 151 - filesystem project reader reads only allowlisted regular files
+  ---
+  duration_ms: 11.696905
+  type: 'test'
+  ...
+# Subtest: mount attaches the authenticated central agent control plane without a feature flag
+ok 152 - mount attaches the authenticated central agent control plane without a feature flag
+  ---
+  duration_ms: 0.408994
+  type: 'test'
+  ...
+# Subtest: requires explicit enablement
+ok 153 - requires explicit enablement
+  ---
+  duration_ms: 1.437417
+  type: 'test'
+  ...
+# Subtest: routes a validated AI CORE command to dispatcher
+ok 154 - routes a validated AI CORE command to dispatcher
+  ---
+  duration_ms: 1.177087
+  type: 'test'
+  ...
+# Subtest: blocks missing snapshots without legacy fallback or dispatch
+ok 155 - blocks missing snapshots without legacy fallback or dispatch
+  ---
+  duration_ms: 0.247281
+  type: 'test'
+  ...
+# Subtest: blocks missing portfolio policy before asking AI CORE
+ok 156 - blocks missing portfolio policy before asking AI CORE
+  ---
+  duration_ms: 0.329414
+  type: 'test'
+  ...
+# Subtest: blocks AI CORE failures without invoking dispatcher
+ok 157 - blocks AI CORE failures without invoking dispatcher
+  ---
+  duration_ms: 0.443055
+  type: 'test'
+  ...
+# Subtest: blocks risk-vetoed decisions without dispatch
+ok 158 - blocks risk-vetoed decisions without dispatch
+  ---
+  duration_ms: 0.270586
+  type: 'test'
+  ...
+# Subtest: prevents overlapping decisions for one authority instance
+ok 159 - prevents overlapping decisions for one authority instance
+  ---
+  duration_ms: 0.368013
+  type: 'test'
+  ...
+# Subtest: blocks missing or stale market timestamps before AI CORE
+ok 160 - blocks missing or stale market timestamps before AI CORE
+  ---
+  duration_ms: 0.298177
+  type: 'test'
+  ...
+# Subtest: blocks market symbol mismatch before AI CORE
+ok 161 - blocks market symbol mismatch before AI CORE
+  ---
+  duration_ms: 0.490576
+  type: 'test'
+  ...
+# Subtest: blocks stale account snapshots before AI CORE
+ok 162 - blocks stale account snapshots before AI CORE
+  ---
+  duration_ms: 0.714322
+  type: 'test'
+  ...
+# Subtest: blocks account snapshot version mismatch before AI CORE
+ok 163 - blocks account snapshot version mismatch before AI CORE
+  ---
+  duration_ms: 0.341152
+  type: 'test'
+  ...
+# Subtest: only Live constructs the OANDA broker gateway and retains credentials
+ok 164 - only Live constructs the OANDA broker gateway and retains credentials
+  ---
+  duration_ms: 1.560752
+  type: 'test'
+  ...
+# Subtest: Live broker gateway is the sole OANDA network boundary for reads and execution
+ok 165 - Live broker gateway is the sole OANDA network boundary for reads and execution
+  ---
+  duration_ms: 1.509125
+  type: 'test'
+  ...
+# Subtest: execution host is opt-in
+ok 166 - execution host is opt-in
+  ---
+  duration_ms: 1.265789
+  type: 'test'
+  ...
+# Subtest: execution host requires a trusted account-risk metrics provider
+ok 167 - execution host requires a trusted account-risk metrics provider
+  ---
+  duration_ms: 0.183325
+  type: 'test'
+  ...
+# Subtest: execution host rejects live broker port without separate approval
+ok 168 - execution host rejects live broker port without separate approval
+  ---
+  duration_ms: 0.131387
+  type: 'test'
+  ...
+# Subtest: execution host requires the Live-owned broker port
+ok 169 - execution host requires the Live-owned broker port
+  ---
+  duration_ms: 0.155493
+  type: 'test'
+  ...
+# Subtest: practice host migrates durable ledger and dispatches through Live-owned adapter
+ok 170 - practice host migrates durable ledger and dispatches through Live-owned adapter
+  ---
+  duration_ms: 2.162675
+  type: 'test'
+  ...
+# Subtest: host vetoes an OPEN command when safety policy cannot be loaded
+ok 171 - host vetoes an OPEN command when safety policy cannot be loaded
+  ---
+  duration_ms: 0.300201
+  type: 'test'
+  ...
+# Subtest: host never exposes API key in its returned surface
+ok 172 - host never exposes API key in its returned surface
+  ---
+  duration_ms: 0.182534
+  type: 'test'
+  ...
+# Subtest: host canonicalizes nested OANDA snapshots but fails closed when risk metrics are unavailable
+ok 173 - host canonicalizes nested OANDA snapshots but fails closed when risk metrics are unavailable
+  ---
+  duration_ms: 0.395734
+  type: 'test'
+  ...
+# Subtest: host accepts account risk metrics only when fresh and bound to the exact account snapshot
+ok 174 - host accepts account risk metrics only when fresh and bound to the exact account snapshot
+  ---
+  duration_ms: 0.656074
+  type: 'test'
+  ...
+# Subtest: host rejects risk metrics from a different account snapshot
+ok 175 - host rejects risk metrics from a different account snapshot
+  ---
+  duration_ms: 0.593671
+  type: 'test'
+  ...
+# Subtest: host rejects risk metrics bound to the account but not the market snapshot
+ok 176 - host rejects risk metrics bound to the account but not the market snapshot
+  ---
+  duration_ms: 0.38031
+  type: 'test'
+  ...
+# Subtest: host rejects negative or non-finite account risk metrics
+ok 177 - host rejects negative or non-finite account risk metrics
+  ---
+  duration_ms: 0.22666
+  type: 'test'
+  ...
+# Subtest: host rejects a declared risk that differs from independently calculated stop risk
+ok 178 - host rejects a declared risk that differs from independently calculated stop risk
+  ---
+  duration_ms: 0.213871
+  type: 'test'
+  ...
+# Subtest: host rejects OPEN when independent calculated risk is absent
+ok 179 - host rejects OPEN when independent calculated risk is absent
+  ---
+  duration_ms: 0.26668
+  type: 'test'
+  ...
+# Subtest: execution host runs durable lifecycle hooks around a full CLOSE command
+ok 180 - execution host runs durable lifecycle hooks around a full CLOSE command
+  ---
+  duration_ms: 0.988354
+  type: 'test'
+  ...
+# Subtest: execution host vetoes partial closes until durable partial-close recovery is supported
+ok 181 - execution host vetoes partial closes until durable partial-close recovery is supported
+  ---
+  duration_ms: 0.283165
+  type: 'test'
+  ...
+# Subtest: legacy trade entry, close, management and strategy paths fail closed immediately
+ok 182 - legacy trade entry, close, management and strategy paths fail closed immediately
+  ---
+  duration_ms: 1.177948
+  type: 'test'
+  ...
+# Subtest: active telemetry price lookups use the Live-owned broker gateway
+ok 183 - active telemetry price lookups use the Live-owned broker gateway
+  ---
+  duration_ms: 0.352278
+  type: 'test'
+  ...
+# Subtest: Live market/account read helpers delegate to the Live-owned broker gateway
+ok 184 - Live market/account read helpers delegate to the Live-owned broker gateway
+  ---
+  duration_ms: 1.466862
+  type: 'test'
+  ...
+# Subtest: Telemetry API parent explicitly has no OANDA client; Live child owns broker access
+ok 185 - Telemetry API parent explicitly has no OANDA client; Live child owns broker access
+  ---
+  duration_ms: 1.29274
+  type: 'test'
+  ...
+# Subtest: Live main loop runs only central AI Core and has no legacy strategy fallback
+ok 186 - Live main loop runs only central AI Core and has no legacy strategy fallback
+  ---
+  duration_ms: 1.314363
+  type: 'test'
+  ...
+# Subtest: OANDA market normalization creates validated quote and ATR snapshot
+ok 187 - OANDA market normalization creates validated quote and ATR snapshot
+  ---
+  duration_ms: 1.782676
+  type: 'test'
+  ...
+# Subtest: market snapshot rejects incomplete or invalid broker data
+ok 188 - market snapshot rejects incomplete or invalid broker data
+  ---
+  duration_ms: 0.577707
+  type: 'test'
+  ...
+# Subtest: account normalization preserves signed trade direction and hashes canonical account state
+ok 189 - account normalization preserves signed trade direction and hashes canonical account state
+  ---
+  duration_ms: 0.886771
+  type: 'test'
+  ...
+# Subtest: snapshot provider requires the exact unexpired snapshot used by the AI command
+ok 190 - snapshot provider requires the exact unexpired snapshot used by the AI command
+  ---
+  duration_ms: 0.768163
+  type: 'test'
+  ...
+# Subtest: market snapshot rejects stale quotes and stale completed candles
+ok 191 - market snapshot rejects stale quotes and stale completed candles
+  ---
+  duration_ms: 0.397296
+  type: 'test'
+  ...
+# Subtest: market snapshot rejects non-tradeable instrument status
+ok 192 - market snapshot rejects non-tradeable instrument status
+  ---
+  duration_ms: 0.264877
+  type: 'test'
+  ...
+# Subtest: OANDA read client uses Live-owned credentials and validates each read payload
+ok 193 - OANDA read client uses Live-owned credentials and validates each read payload
+  ---
+  duration_ms: 2.485089
+  type: 'test'
+  ...
+# Subtest: account normalization preserves explicitly supplied NAV and available margin
+ok 194 - account normalization preserves explicitly supplied NAV and available margin
+  ---
+  duration_ms: 0.336795
+  type: 'test'
+  ...
+# Subtest: snapshot provider fetches fresh position and direct conversion quotes bound to account and market versions
+ok 195 - snapshot provider fetches fresh position and direct conversion quotes bound to account and market versions
+  ---
+  duration_ms: 2.18537
+  type: 'test'
+  ...
+# Subtest: risk market data rejects an account state not produced for the exact market snapshot
+ok 196 - risk market data rejects an account state not produced for the exact market snapshot
+  ---
+  duration_ms: 1.146641
+  type: 'test'
+  ...
+# Subtest: snapshot provider fails closed when neither direct nor inverse conversion quote is available
+ok 197 - snapshot provider fails closed when neither direct nor inverse conversion quote is available
+  ---
+  duration_ms: 0.672058
+  type: 'test'
+  ...
+# Subtest: OANDA risk composition wires the exact snapshot provider into account metrics
+ok 198 - OANDA risk composition wires the exact snapshot provider into account metrics
+  ---
+  duration_ms: 2.241835
+  type: 'test'
+  ...
+# Subtest: OANDA risk composition refuses to invent a day-start baseline
+ok 199 - OANDA risk composition refuses to invent a day-start baseline
+  ---
+  duration_ms: 1.466131
+  type: 'test'
+  ...
+# Subtest: OANDA snapshot and account-risk providers compose end-to-end with bound broker data
+ok 200 - OANDA snapshot and account-risk providers compose end-to-end with bound broker data
+  ---
+  duration_ms: 5.678182
+  type: 'test'
+  ...
+# Subtest: OANDA risk provider independently calculates proposed OPEN risk from fresh entry and conversion quotes
+ok 201 - OANDA risk provider independently calculates proposed OPEN risk from fresh entry and conversion quotes
+  ---
+  duration_ms: 1.727182
+  type: 'test'
+  ...
+# Subtest: normalizes realized close result separately from MFE/MAE and preserves missing values
+ok 202 - normalizes realized close result separately from MFE/MAE and preserves missing values
+  ---
+  duration_ms: 2.153072
+  type: 'test'
+  ...
+# Subtest: ingests allowlisted live events and deduplicates by immutable source event id
+ok 203 - ingests allowlisted live events and deduplicates by immutable source event id
+  ---
+  duration_ms: 2.406292
+  type: 'test'
+  ...
+# Subtest: ingestor requires read-only source and AI memory store
+ok 204 - ingestor requires read-only source and AI memory store
+  ---
+  duration_ms: 0.5201
+  type: 'test'
+  ...
+# Subtest: catches up through bounded batches without skipping older source events
+ok 205 - catches up through bounded batches without skipping older source events
+  ---
+  duration_ms: 0.657417
+  type: 'test'
+  ...
+# Subtest: maps the actual keyed live.openTrades shape without granting execution
+ok 206 - maps the actual keyed live.openTrades shape without granting execution
+  ---
+  duration_ms: 4.432161
+  type: 'test'
+  ...
+# Subtest: also accepts the array shape returned by GET /api/live
+ok 207 - also accepts the array shape returned by GET /api/live
+  ---
+  duration_ms: 0.334372
+  type: 'test'
+  ...
+# Subtest: missing and invalid numeric values remain null, never fabricated zero
+ok 208 - missing and invalid numeric values remain null, never fabricated zero
+  ---
+  duration_ms: 0.435534
+  type: 'test'
+  ...
+# Subtest: marks missing or old lastSeen as stale and adds a limitation
+ok 209 - marks missing or old lastSeen as stale and adds a limitation
+  ---
+  duration_ms: 0.558648
+  type: 'test'
+  ...
+# Subtest: normalizes unsupported openTrades input to an empty collection
+ok 210 - normalizes unsupported openTrades input to an empty collection
+  ---
+  duration_ms: 1.108995
+  type: 'test'
+  ...
+# Subtest: memory store creates only ai_core tables and persists agent runs
+ok 211 - memory store creates only ai_core tables and persists agent runs
+  ---
+  duration_ms: 1.908134
+  type: 'test'
+  ...
+# Subtest: memory retrieval tool is read-only and uses bounded limits
+ok 212 - memory retrieval tool is read-only and uses bounded limits
+  ---
+  duration_ms: 0.487461
+  type: 'test'
+  ...
+# Subtest: accepts a complete OPEN_POSITION decision
+ok 213 - accepts a complete OPEN_POSITION decision
+  ---
+  duration_ms: 1.477357
+  type: 'test'
+  ...
+# Subtest: rejects OPEN_POSITION without explicit protection and size
+ok 214 - rejects OPEN_POSITION without explicit protection and size
+  ---
+  duration_ms: 0.623416
+  type: 'test'
+  ...
+# Subtest: rejects free-form or unknown execution fields
+ok 215 - rejects free-form or unknown execution fields
+  ---
+  duration_ms: 0.205279
+  type: 'test'
+  ...
+# Subtest: rejects malformed JSON rather than attempting repair
+ok 216 - rejects malformed JSON rather than attempting repair
+  ---
+  duration_ms: 0.248153
+  type: 'test'
+  ...
+# Subtest: requires close quantity for partial close
+ok 217 - requires close quantity for partial close
+  ---
+  duration_ms: 0.214792
+  type: 'test'
+  ...
+# Subtest: accepts explicit NO_TRADE without execution parameters
+ok 218 - accepts explicit NO_TRADE without execution parameters
+  ---
+  duration_ms: 1.168163
+  type: 'test'
+  ...
+# Subtest: requires an explicit reduction quantity for REDUCE_RISK
+ok 219 - requires an explicit reduction quantity for REDUCE_RISK
+  ---
+  duration_ms: 0.195394
+  type: 'test'
+  ...
+# Subtest: rejects execution fields that do not belong to the selected action
+ok 220 - rejects execution fields that do not belong to the selected action
+  ---
+  duration_ms: 0.250936
+  type: 'test'
+  ...
+# Subtest: rejects risk percentage on a position-management decision
+ok 221 - rejects risk percentage on a position-management decision
+  ---
+  duration_ms: 0.493871
+  type: 'test'
+  ...
+# Subtest: normalizes actual trade_open fields from engine payload
+ok 222 - normalizes actual trade_open fields from engine payload
+  ---
+  duration_ms: 1.039981
+  type: 'test'
+  ...
+# Subtest: normalizes actual trade_close MFE/MAE and outcome fields
+ok 223 - normalizes actual trade_close MFE/MAE and outcome fields
+  ---
+  duration_ms: 0.297396
+  type: 'test'
+  ...
+# Subtest: joins using signalId before symbol/time fallback
+ok 224 - joins using signalId before symbol/time fallback
+  ---
+  duration_ms: 0.430857
+  type: 'test'
+  ...
+# Subtest: does not falsely match ambiguous symbol/time events
+ok 225 - does not falsely match ambiguous symbol/time events
+  ---
+  duration_ms: 0.412669
+  type: 'test'
+  ...
+# Subtest: analyzes current position without inventing missing values
+ok 226 - analyzes current position without inventing missing values
+  ---
+  duration_ms: 1.261674
+  type: 'test'
+  ...
+# Subtest: marks incomplete live data instead of defaulting missing MAE to zero
+ok 227 - marks incomplete live data instead of defaulting missing MAE to zero
+  ---
+  duration_ms: 0.191097
+  type: 'test'
+  ...
+# Subtest: builds snapshot from /api/live shape and event rows
+ok 228 - builds snapshot from /api/live shape and event rows
+  ---
+  duration_ms: 0.775163
+  type: 'test'
+  ...
+# Subtest: project reader inspects only allowlisted files and returns hashes
+ok 229 - project reader inspects only allowlisted files and returns hashes
+  ---
+  duration_ms: 3.356778
+  type: 'test'
+  ...
+# Subtest: project reader rejects arbitrary paths and oversized files
+ok 230 - project reader rejects arbitrary paths and oversized files
+  ---
+  duration_ms: 0.867091
+  type: 'test'
+  ...
+# Subtest: central agent registry exposes project inspection only when host injects reader
+ok 231 - central agent registry exposes project inspection only when host injects reader
+  ---
+  duration_ms: 0.653491
+  type: 'test'
+  ...
+# (node:1758) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: central AI CORE host composes against the real FOREX ENGINE DB adapter contract
+ok 232 - central AI CORE host composes against the real FOREX ENGINE DB adapter contract
+  ---
+  duration_ms: 25.78589
+  type: 'test'
+  ...
+# (node:1767) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: AI CORE memory migrations and writes work with SQLite adapter contract
+ok 233 - AI CORE memory migrations and writes work with SQLite adapter contract
+  ---
+  duration_ms: 4.240515
+  type: 'test'
+  ...
+# Subtest: market tool reports missing data without inventing values
+ok 234 - market tool reports missing data without inventing values
+  ---
+  duration_ms: 1.514673
+  type: 'test'
+  ...
+# Subtest: live telemetry tool marks dashboard data as read-only and incomplete
+ok 235 - live telemetry tool marks dashboard data as read-only and incomplete
+  ---
+  duration_ms: 1.104046
+  type: 'test'
+  ...
+# Subtest: tool registry rejects non-allowlisted operation names
+ok 236 - tool registry rejects non-allowlisted operation names
+  ---
+  duration_ms: 0.43994
+  type: 'test'
+  ...
+# Subtest: trade performance tool reports descriptive statistics from persisted close outcomes
+ok 237 - trade performance tool reports descriptive statistics from persisted close outcomes
+  ---
+  duration_ms: 0.579539
+  type: 'test'
+  ...
+# Subtest: joins open, forensic and close facts and recovers side without inventing realized result
+ok 238 - joins open, forensic and close facts and recovers side without inventing realized result
+  ---
+  duration_ms: 1.542185
+  type: 'test'
+  ...
+# Subtest: trade patterns use trade_close realized pips and recover side/session from linked forensic event
+ok 239 - trade patterns use trade_close realized pips and recover side/session from linked forensic event
+  ---
+  duration_ms: 9.781921
+  type: 'test'
+  ...
+# Subtest: does not join unidentifiable events and flags multiple close events
+ok 240 - does not join unidentifiable events and flags multiple close events
+  ---
+  duration_ms: 0.585499
+  type: 'test'
+  ...
+# Subtest: patterns compare symbol, session and side without mixing groups
+ok 241 - patterns compare symbol, session and side without mixing groups
+  ---
+  duration_ms: 12.568524
+  type: 'test'
+  ...
+# Subtest: small samples are not promoted to stable patterns
+ok 242 - small samples are not promoted to stable patterns
+  ---
+  duration_ms: 0.355623
+  type: 'test'
+  ...
+# Subtest: synthetic closes are excluded and MFE/MAE are not used as realized results
+ok 243 - synthetic closes are excluded and MFE/MAE are not used as realized results
+  ---
+  duration_ms: 0.34693
+  type: 'test'
+  ...
+# Subtest: normalizes JSON-string event payloads and millisecond timestamps
+ok 244 - normalizes JSON-string event payloads and millisecond timestamps
+  ---
+  duration_ms: 0.838459
+  type: 'test'
+  ...
+# Subtest: builds lifecycle from exact signalId and keeps entry and outcome facts
+ok 245 - builds lifecycle from exact signalId and keeps entry and outcome facts
+  ---
+  duration_ms: 0.875684
+  type: 'test'
+  ...
+# Subtest: does not merge events with no stable signal or trade identifier
+ok 246 - does not merge events with no stable signal or trade identifier
+  ---
+  duration_ms: 0.30003
+  type: 'test'
+  ...
+# Subtest: flags duplicate opens and closes instead of selecting one
+ok 247 - flags duplicate opens and closes instead of selecting one
+  ---
+  duration_ms: 0.282154
+  type: 'test'
+  ...
+# Subtest: unknown event types are reported but retained as milestones
+ok 248 - unknown event types are reported but retained as milestones
+  ---
+  duration_ms: 1.071949
+  type: 'test'
+  ...
+# Subtest: does not infer absent financial values
+ok 249 - does not infer absent financial values
+  ---
+  duration_ms: 0.22638
+  type: 'test'
+  ...
+# Subtest: snapshot adapter is read-only and validates input
+ok 250 - snapshot adapter is read-only and validates input
+  ---
+  duration_ms: 0.549945
+  type: 'test'
+  ...
+# Subtest: performance uses realized close pips only and never substitutes MFE/MAE
+ok 251 - performance uses realized close pips only and never substitutes MFE/MAE
+  ---
+  duration_ms: 1.07272
+  type: 'test'
+  ...
+# Subtest: synthetic closes are excluded by default and can be explicitly included
+ok 252 - synthetic closes are excluded by default and can be explicitly included
+  ---
+  duration_ms: 0.238078
+  type: 'test'
+  ...
+# Subtest: zero-loss sample does not report infinite profit factor
+ok 253 - zero-loss sample does not report infinite profit factor
+  ---
+  duration_ms: 0.169114
+  type: 'test'
+  ...
+# Subtest: groups results by symbol without mixing samples
+ok 254 - groups results by symbol without mixing samples
+  ---
+  duration_ms: 6.752304
+  type: 'test'
+  ...
+# (node:1813) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SQLite transaction commits all writes atomically
+ok 255 - SQLite transaction commits all writes atomically
+  ---
+  duration_ms: 2.352391
+  type: 'test'
+  ...
+# Subtest: SQLite transaction rolls back every write when callback fails
+ok 256 - SQLite transaction rolls back every write when callback fails
+  ---
+  duration_ms: 0.547252
+  type: 'test'
+  ...
+# Subtest: transaction requires a callback
+ok 257 - transaction requires a callback
+  ---
+  duration_ms: 0.251868
+  type: 'test'
+  ...
+1..257
+# tests 257
+# suites 0
+# pass 257
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1038.300277
