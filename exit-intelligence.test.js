@@ -1,0 +1,14 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { validateSnapshot, deriveMetrics, buildExitAssessment, evaluatePairedOutcomes } = require('../intelligence/exit-intelligence');
+const base = { tradeId:'T-1', symbol:'EUR_USD', side:'BUY', pips:8, mfePips:20, maePips:-4, minutesOpen:12, atrPips:15, spreadPips:0.8, momentumDeltaPips:-0.2, asOf:'2026-12-05T15:00:00Z' };
+test('rejects missing identity', () => assert.equal(validateSnapshot({symbol:'EUR_USD',side:'BUY'}).valid, false));
+test('rejects malformed numeric fields', () => assert.ok(validateSnapshot({...base,pips:'NaN'}).errors.includes('invalid_pips')));
+test('calculates giveback and retention', () => { const m=deriveMetrics(base); assert.equal(m.givebackPips,12); assert.equal(m.retainedMfePct,40); });
+test('does not invent missing values', () => { const r=buildExitAssessment({...base,maePips:null,atrPips:null}); assert.equal(r.metrics.maePips,null); assert.ok(r.missingFields.includes('atrPips')); });
+test('assessment is advisory and cannot execute', () => { const r=buildExitAssessment(base); assert.equal(r.status,'ADVISORY_ONLY'); assert.equal(r.executionAllowed,false); assert.equal(r.action,null); assert.equal(r.requiresHumanApproval,true); });
+test('invalid snapshot produces no recommendation', () => { const r=buildExitAssessment({symbol:'EUR_USD'}); assert.equal(r.status,'INSUFFICIENT_DATA'); assert.equal(r.recommendation,null); });
+test('paired evidence below threshold remains learning', () => { const r=evaluatePairedOutcomes([{validated:true,liveExitPips:2,aiCounterfactualExitPips:4}]); assert.equal(r.status,'LEARNING'); assert.equal(r.promotionAllowed,false); });
+test('paired evidence can only request review, never promote', () => { const rows=Array.from({length:300},()=>({validated:true,liveExitPips:1,aiCounterfactualExitPips:3})); const r=evaluatePairedOutcomes(rows); assert.equal(r.readyForReview,true); assert.equal(r.promotionAllowed,false); });
+test('ignores unvalidated counterfactual records', () => { const r=evaluatePairedOutcomes([{validated:false,liveExitPips:1,aiCounterfactualExitPips:99}]); assert.equal(r.sampleSize,0); });

@@ -1,0 +1,26 @@
+{
+  "enabled": false,
+  "mode": "observe",
+  "approvalRequired": true,
+  "allowExecution": false,
+  "maxDecisionAgeSeconds": 30,
+  "model": {
+    "provider": "openai-compatible",
+    "baseUrlEnv": "AI_BASE_URL",
+    "apiKeyEnv": "AI_API_KEY",
+    "modelEnv": "AI_MODEL",
+    "timeoutMs": 20000
+  },
+  "risk": {
+    "maxProposedRiskPercent": 1.0,
+    "maxOpenPositions": 2
+  },
+  "memory": {
+    "retentionDays": 3650
+  },
+  "agent": {
+    "enabled": false,
+    "maxToolRounds": 5,
+    "toolsMode": "read_only_allowlist"
+  }
+}
