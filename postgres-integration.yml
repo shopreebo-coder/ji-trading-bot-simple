@@ -1,0 +1,45 @@
+name: PostgreSQL integration
+
+on:
+  pull_request:
+  push:
+    branches: [main, integration/**, fix/**]
+
+jobs:
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: forex_engine_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d forex_engine_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/forex_engine_test
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Apply additive PostgreSQL migrations to disposable CI database
+        run: node scripts/run-postgres-migrations.js
+      - name: AI Core tests
+        shell: bash
+        run: find ai-core/tests -type f -name '*.test.js' -print0 | xargs -0 -r node --test
+      - name: Telemetry and PostgreSQL integration tests
+        shell: bash
+        run: find telemetry/tests -type f -name '*.test.js' -print0 | xargs -0 -r node --test
