@@ -169,6 +169,9 @@ const TELEMETRY_RECONCILER_ENABLED = (process.env.TELEMETRY_RECONCILER || "on").
 const telemetryReconciler = new TelemetryReconciler({
   db,
   logEvent,
+  // API parent is intentionally broker-blind. The Live child exclusively owns
+  // the OANDA gateway and any broker reconciliation reads.
+  oanda: null,
   logger: { info: (m) => console.log(m), error: (m) => console.error(m) },
 });
 
@@ -4490,10 +4493,19 @@ app.post("/api/modules/:id/runtime", express.json(), async (req, res) => {
 });
 
 // ── start ─────────────────────────────────────────────────────────────────────
+function assertMandatoryCentralAICoreConfiguration() {
+  // Supervisor preflight validates only model and scalar policy configuration.
+  // OANDA credentials and network access remain exclusively in the Live child.
+  const { validateModelAndPolicyConfig } = require("../ai-core/integrations/central-live-runtime");
+  validateModelAndPolicyConfig({ env: process.env });
+}
 app.listen(PORT, () => {
   console.log(`[SERVER] API on :${PORT}  DB: ${DB_PATH}`);
   shadowLab.start();
   runtimeRegistry.startInitial()
-    .then(() => startBot())
-    .catch(err => console.error("[SERVER] runtime module startup:", err.message));
+    .then(() => {
+      assertMandatoryCentralAICoreConfiguration();
+      return startBot();
+    })
+    .catch(err => console.error("[SERVER] LIVE BOT NOT STARTED — mandatory central AI Core preflight failed:", err.message));
 });
