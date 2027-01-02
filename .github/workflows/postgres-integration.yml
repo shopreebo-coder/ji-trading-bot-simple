@@ -36,7 +36,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Apply additive PostgreSQL migrations to disposable CI database
-        run: node scripts/run-postgres-migrations.js
+        run: node scripts/run-postgres-migrations.cjs
       - name: AI Core tests
         shell: bash
         run: find ai-core/tests -type f -name '*.test.js' -print0 | xargs -0 -r node --test
