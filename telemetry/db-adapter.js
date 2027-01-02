@@ -87,6 +87,38 @@ if (USE_PG) {
       return { lastInsertRowid: result.rows[0]?.id ?? null, changes: result.rowCount };
     },
 
+    async transaction(work) {
+      if (typeof work !== "function") throw new TypeError("db_transaction_callback_required");
+      const client = await pool.connect();
+      const tx = {
+        async exec(sql) {
+          const statements = toPgDdl(sql).split(";").map(value => value.trim()).filter(Boolean);
+          for (const statement of statements) await client.query(statement);
+        },
+        async all(sql, ...params) { return (await client.query(toPos(sql), params)).rows; },
+        async get(sql, ...params) { return (await client.query(toPos(sql), params)).rows[0] ?? null; },
+        async run(sql, ...args) {
+          let query, values;
+          if (args.length === 1 && args[0] !== null && typeof args[0] === "object" && !Array.isArray(args[0])) {
+            [query, values] = fromNamed(sql, args[0]);
+          } else { query = toPos(sql); values = args; }
+          const isInsert = /^\\s*INSERT/i.test(sql);
+          if (isInsert && !/RETURNING/i.test(sql)) query += " RETURNING id";
+          const result = await client.query(query, values);
+          return { lastInsertRowid: result.rows[0]?.id ?? null, changes: result.rowCount };
+        },
+      };
+      try {
+        await client.query("BEGIN");
+        const result = await work(tx);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch (_) {}
+        throw error;
+      } finally { client.release(); }
+    },
+
     _pool: pool,
   };
 
@@ -117,6 +149,27 @@ if (USE_PG) {
     async run(sql, ...args)   {
       const info = _db.prepare(sql).run(...args);
       return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
+    },
+    async transaction(work) {
+      if (typeof work !== "function") throw new TypeError("db_transaction_callback_required");
+      _db.exec("BEGIN IMMEDIATE");
+      const tx = {
+        async exec(sql) { _db.exec(sql); },
+        async all(sql, ...params) { return _db.prepare(sql).all(...params); },
+        async get(sql, ...params) { return _db.prepare(sql).get(...params) ?? null; },
+        async run(sql, ...args) {
+          const info = _db.prepare(sql).run(...args);
+          return { lastInsertRowid: Number(info.lastInsertRowid), changes: info.changes };
+        },
+      };
+      try {
+        const result = await work(tx);
+        _db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        try { _db.exec("ROLLBACK"); } catch (_) {}
+        throw error;
+      }
     },
     _raw: _db,
   };
