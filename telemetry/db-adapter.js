@@ -38,7 +38,9 @@ if (USE_PG) {
 
   function toPos(sql) {
     let i = 0;
-    return sql.replace(/\?/g, () => `$${++i}`);
+    // events.data is JSONB in PostgreSQL but TEXT in SQLite.
+    const compatibleSql = sql.replace(/\bdata\s+(NOT\s+)?LIKE\b/gi, (_, not = "") => `data::text ${not}LIKE`);
+    return compatibleSql.replace(/\?/g, () => `${++i}`);
   }
 
   function fromNamed(sql, obj) {
