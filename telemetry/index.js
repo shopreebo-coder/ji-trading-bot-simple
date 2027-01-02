@@ -189,5 +189,6 @@ async function getDbStats() {
 module.exports = {
   logEvent, db, emitter, BOT_ID,
   DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG,
-  getLastId, backupDatabase, getDbStats,\n  commitTradeClose, beginCloseIntent, markCloseIntentResult, ensureCloseLifecycle,
+  getLastId, backupDatabase, getDbStats,
+  commitTradeClose, beginCloseIntent, markCloseIntentResult, ensureCloseLifecycle,
 };
