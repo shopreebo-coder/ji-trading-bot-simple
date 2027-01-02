@@ -61,15 +61,12 @@ test("D handoff contract contains no execution authority", () => {
   }
 });
 
-test("entry handoff and position handoff are wired in both Live Bot and telemetry server", () => {
+test("central AI Core owns the Live process; legacy D handoff is not wired into execution", () => {
   const bot = fs.readFileSync("index.js", "utf8");
   const server = fs.readFileSync("telemetry/server.js", "utf8");
-  assert.match(bot, /dMetaEntry/);
-  assert.match(bot, /dMetaPosition/);
-  assert.match(bot, /d_meta_outcome/);
-  assert.match(bot, /return finalAction/);
-  assert.match(server, /dMetaEntry/);
-  assert.match(server, /dMetaPositionHandoff/);
-  assert.match(server, /const finalAction = cooperativeManager\.decideManagement/);
-  assert.match(server, /knowledgeEvidence/);
+  assert.match(bot, /createCentralLiveRuntime/);
+  assert.match(bot, /aiCore\\.runCycle/);
+  assert.doesNotMatch(bot, /dMetaEntry|dMetaPosition|d_meta_outcome/);
+  assert.doesNotMatch(server, /dMetaEntry|dMetaPositionHandoff/);
+  assert.match(server, /assertMandatoryCentralAICoreConfiguration/);
 });
