@@ -26,10 +26,18 @@ function getLiveBrokerPort() {
 
 // Legacy order/strategy entrypoints are retained only as explicit fail-closed
 // guards for callers from older modules. Central AI Core is the sole authority.
-async function placeTrade() { throw new Error("legacy_place_trade_disabled_ai_core_only"); }
-async function closeTrade() { throw new Error("legacy_close_trade_disabled_ai_core_only"); }
-async function manageTrades() { throw new Error("legacy_trade_management_disabled_ai_core_only"); }
-async function strategy() { throw new Error("legacy_strategy_disabled_central_ai_core_is_authority"); }
+async function placeTrade() {
+  throw new Error("legacy_place_trade_disabled_ai_core_only");
+}
+async function closeTrade() {
+  throw new Error("legacy_close_trade_disabled_ai_core_only");
+}
+async function manageTrades() {
+  throw new Error("legacy_trade_management_disabled_ai_core_only");
+}
+async function strategy() {
+  throw new Error("legacy_strategy_disabled_central_ai_core_is_authority");
+}
 
 async function getCandles(symbol, timeframe = MAIN_TIMEFRAME) {
   return getLiveBrokerPort().getCandles(symbol, timeframe, 100);
@@ -37,6 +45,10 @@ async function getCandles(symbol, timeframe = MAIN_TIMEFRAME) {
 async function getOpenTrades() { return getLiveBrokerPort().getOpenTrades(); }
 async function getPrice(symbol) { return getLiveBrokerPort().getPrice(symbol); }
 async function getAccount() { return getLiveBrokerPort().getAccount(); }
+
+function calculateUnits() {
+  throw new Error("legacy_position_sizing_disabled_ai_core_only");
+}
 
 async function checkBlockedOutcomes() {
   // Telemetry-only outcome polling; never produces a trade command.
