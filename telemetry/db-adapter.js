@@ -102,7 +102,7 @@ if (USE_PG) {
           if (args.length === 1 && args[0] !== null && typeof args[0] === "object" && !Array.isArray(args[0])) {
             [query, values] = fromNamed(sql, args[0]);
           } else { query = toPos(sql); values = args; }
-          const isInsert = /^\\s*INSERT/i.test(sql);
+          const isInsert = /^\s*INSERT/i.test(sql);
           if (isInsert && !/RETURNING/i.test(sql)) query += " RETURNING id";
           const result = await client.query(query, values);
           return { lastInsertRowid: result.rows[0]?.id ?? null, changes: result.rowCount };
