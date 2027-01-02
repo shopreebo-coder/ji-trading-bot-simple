@@ -4502,10 +4502,9 @@ function assertMandatoryCentralAICoreConfiguration() {
 app.listen(PORT, () => {
   console.log(`[SERVER] API on :${PORT}  DB: ${DB_PATH}`);
   shadowLab.start();
-  runtimeRegistry.startInitial()
-    .then(() => {
-      assertMandatoryCentralAICoreConfiguration();
-      return startBot();
-    })
+  Promise.resolve()
+    .then(() => assertMandatoryCentralAICoreConfiguration())
+    .then(() => runtimeRegistry.startInitial())
+    .then(() => startBot())
     .catch(err => console.error("[SERVER] LIVE BOT NOT STARTED — mandatory central AI Core preflight failed:", err.message));
 });
