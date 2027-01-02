@@ -15,10 +15,54 @@ const { db, DB_PATH, DATA_DIR, DATA_DIR_EXPLICIT, USE_PG } = require("./db-adapt
 const EventEmitter = require("events");
 const fs   = require("fs");
 const path = require("path");
+const {
+  createTelemetryCloseCommit,
+  migrateTelemetryCloseCommit,
+  beginCloseIntent: beginDurableCloseIntent,
+  markCloseIntentResult: markDurableCloseIntentResult,
+} = require("../ai-core/execution/telemetry-close-commit");
 
 // ── Event emitter (in-process SSE fan-out) ────────────────────────────────────
 const emitter = new EventEmitter();
 emitter.setMaxListeners(100);
+
+// Durable AI Core close lifecycle. Close intent state and trade_close receipts
+// are persisted transactionally; failed migrations never silently disable it.
+let closeLifecycleReady = null;
+let closeCommitter = null;
+function ensureCloseLifecycle() {
+  if (!closeLifecycleReady) {
+    closeLifecycleReady = (async () => {
+      await db.exec(`CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, bot_id TEXT NOT NULL,
+        type TEXT NOT NULL, symbol TEXT, data TEXT NOT NULL
+      )`);
+      await migrateTelemetryCloseCommit(db);
+      closeCommitter = createTelemetryCloseCommit({
+        db,
+        botId: process.env.BOT_ID || "BotA",
+        afterCommit: async ({ row }) => emitter.emit("event", row),
+      });
+      return true;
+    })().catch(error => {
+      closeLifecycleReady = null;
+      throw error;
+    });
+  }
+  return closeLifecycleReady;
+}
+async function commitTradeClose(evidence) {
+  await ensureCloseLifecycle();
+  return closeCommitter(evidence);
+}
+async function beginCloseIntent(input) {
+  await ensureCloseLifecycle();
+  return beginDurableCloseIntent(db, input);
+}
+async function markCloseIntentResult(input) {
+  await ensureCloseLifecycle();
+  return markDurableCloseIntentResult(db, input);
+}
 
 // ── Bot identity ──────────────────────────────────────────────────────────────
 const BOT_ID = process.env.BOT_ID || "BotA";
@@ -145,5 +189,5 @@ async function getDbStats() {
 module.exports = {
   logEvent, db, emitter, BOT_ID,
   DATA_DIR, DATA_DIR_EXPLICIT, DB_PATH, USE_PG,
-  getLastId, backupDatabase, getDbStats,
+  getLastId, backupDatabase, getDbStats,\n  commitTradeClose, beginCloseIntent, markCloseIntentResult, ensureCloseLifecycle,
 };
