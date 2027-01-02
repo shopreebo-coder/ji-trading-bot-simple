@@ -49,7 +49,7 @@ function mem(overrides = {}) {
 }
 
 before(async () => {
-  pool = new Pool({ connectionString: DATABASE_URL, max: 10 });
+  pool = new Pool({ connectionString: DATABASE_URL, max: 10, application_name: "forex_mm_persistence_test" });
   mm   = new MemoryManager({ _pool: pool });
   await mm.init();
   await cleanup(pool);
@@ -283,6 +283,7 @@ describe("SIM-5 — Connection loss and pool recovery", () => {
       SELECT pg_terminate_backend(pid)
       FROM pg_stat_activity
       WHERE datname = current_database()
+        AND application_name = 'forex_mm_persistence_test'
         AND pid <> pg_backend_pid()
         AND state = 'idle'
     `).catch(() => {});
