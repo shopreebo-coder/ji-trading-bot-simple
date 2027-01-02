@@ -69,7 +69,7 @@ async function syntheticClosesFor(oandaTradeId) {
     "SELECT id, ts, data FROM events WHERE type='trade_close' AND data LIKE ? ORDER BY id ASC",
     `%"oandaTradeId":"${oandaTradeId}"%`
   );
-  return (rows || []).map((r) => ({ ...r, data: JSON.parse(r.data) }));
+  return (rows || []).map((r) => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data }));
 }
 
 // ── mock OANDA client ──────────────────────────────────────────────────────────
@@ -121,10 +121,9 @@ before(async () => {
 after(async () => {
   if (!IS_PG) return;
   try {
-    await db._pool.query("DELETE FROM events WHERE data LIKE $1", [`%${NS}%`]);
+    await db._pool.query("DELETE FROM events WHERE data::text LIKE $1", [`%${NS}%`]);
     await db._pool.query("DELETE FROM events WHERE type = $1", [CURSOR_TYPE]);
   } catch (_) {}
-  await db._pool.end();
 });
 
 test("TelemetryReconciler — every close type captured exactly once", { skip: !IS_PG ? "no PostgreSQL DATABASE_URL" : false }, async (t) => {
@@ -346,7 +345,7 @@ test("TelemetryReconciler — every close type captured exactly once", { skip: !
   await t.test("cursor marker persisted with progress counters", async () => {
     const rows = await db.all(`SELECT data FROM events WHERE type='${CURSOR_TYPE}' ORDER BY id DESC LIMIT 1`);
     assert.ok(rows.length >= 1, "cursor marker exists");
-    const d = JSON.parse(rows[0].data);
+    const d = typeof rows[0].data === "string" ? JSON.parse(rows[0].data) : rows[0].data;
     assert.ok(d.baseline, "cursor carries baseline");
   });
 
