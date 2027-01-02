@@ -9,6 +9,9 @@ const { db, logEvent, commitTradeClose, beginCloseIntent, markCloseIntentResult,
 const API_KEY = process.env.OANDA_API_KEY;
 const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
 const OANDA_ENV = String(process.env.OANDA_ENV || process.env.OANDA_ENVIRONMENT || "practice").trim().toLowerCase();
+if (!["practice", "live"].includes(OANDA_ENV)) {
+  throw new Error("unsupported_oanda_environment_fail_closed");
+}
 const BASE_URL = OANDA_ENV === "live" ? "https://api-fxtrade.oanda.com" : "https://api-fxpractice.oanda.com";
 const SYMBOLS = String(process.env.SYMBOLS || "EUR_USD,GBP_USD,USD_JPY,AUD_USD,USD_CHF,EUR_JPY").split(",").map(value => value.trim()).filter(Boolean);
 const DISABLED_SYMBOLS = String(process.env.DISABLED_SYMBOLS || "").split(",").map(value => value.trim()).filter(Boolean);
