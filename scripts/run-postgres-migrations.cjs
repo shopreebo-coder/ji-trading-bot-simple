@@ -5,7 +5,9 @@ const { ensureSchema } = require("../telemetry/migrations/autoMigrate");
 
 async function main() {
   const url = String(process.env.DATABASE_URL || "");
-  if (!/^postgres(?:ql)?:\\/\\//i.test(url)) throw new Error("DATABASE_URL_postgresql_required");
+  if (!(url.startsWith("postgres://") || url.startsWith("postgresql://"))) {
+    throw new Error("DATABASE_URL_postgresql_required");
+  }
   const pool = new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 10000 });
   try {
     const result = await ensureSchema(pool);
