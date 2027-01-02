@@ -4,7 +4,7 @@
 // This file intentionally contains no legacy trading strategy or fallback.
 require("dotenv").config();
 const axios = require("axios");
-const { db, logEvent, commitTradeClose, beginCloseIntent, markCloseIntentResult, ensureCloseLifecycle, storageBudget } = require("./telemetry");
+const { db, logEvent, commitTradeClose, beginCloseIntent, markCloseIntentResult, ensureCloseLifecycle } = require("./telemetry");
 
 const API_KEY = process.env.OANDA_API_KEY;
 const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
@@ -97,7 +97,6 @@ async function initializeCentralAICore() {
       if (persisted === false) throw new Error("central_ai_telemetry_persistence_failed");
     },
     beginCloseIntent, markCloseIntentResult, commitTradeClose,
-    canWriteNonCritical: async () => (await storageBudget.getUsage()).allowNonCriticalWrites === true,
   });
   console.log("[AI CORE] Mandatory central authority ready; execution environment=" + centralAICoreRuntime.executionEnvironment);
   return centralAICoreRuntime;
